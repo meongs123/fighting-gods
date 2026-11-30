@@ -2,7 +2,7 @@
 // Run: ~/workspace/makefun/node22/bin/node --test tests/fight.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatch, stepMatch, rematch, cpuInput, INPUT_BUFFER_FRAMES } from '../game/src/rules/fight.js';
+import { createMatch, stepMatch, rematch, cpuInput, INPUT_BUFFER_FRAMES, SPECIAL_HOLD_FRAMES, lungeTravelPx } from '../game/src/rules/fight.js';
 import { FIGHTERS, ARENA, METER_MAX, LOCKED_FIGHTERS } from '../game/src/fighters.js';
 import { createInputTracker, P1_KEYS, P2_KEYS, CHORD_WINDOW_FRAMES, CONTROL_CODES } from '../game/src/input.js';
 
@@ -577,12 +577,15 @@ test('cancel: special -> super only at full meter, and the super spends it all',
   // Full meter: Wukong Staff Whirl (12/6/16, window [12, 26)) -> super.
   // (Athena's Spear Vault cannot be the demo: it is airborne, and a super
   // can never fire mid-air — the pre-existing rule, unchanged here.)
+  // NOTE: at full meter a fresh Special is held SPECIAL_HOLD_FRAMES (3)
+  // steps for a possible chord half, so the Whirl starts 3 steps late and
+  // the chord press lands 14 steps after the Special press, not 11.
   const m = createMatch('wukong', 'thor');
   toFight(m);
   closeUp(m);
   m.fighters[0].meter = 100;
   stepN(m, [{ special: true, right: true }, IDLE], 1); // forward+special = Staff Whirl
-  stepN(m, [IDLE, IDLE], 11); // attackT 11
+  stepN(m, [IDLE, IDLE], 14); // attackT 11 (3f of it is the chord hold)
   stepN(m, [{ special: true, heavy: true }, IDLE], 1); // attackT 12: inside
   assert.equal(m.fighters[0].attack?.name, 'Seventy-Two Transformations', 'cancelled into the super');
   assert.equal(m.fighters[0].meter, 0, 'the super spent the whole meter');
@@ -932,4 +935,157 @@ test('blur clears held keys and pending chord halves; Enter does not ghost after
   // reset action can be triggered from here — the scene owns those.
   assert.deepEqual(Object.keys(tracker2.read(P2_KEYS, -1)).sort(),
     ['block', 'down', 'heavy', 'jump', 'left', 'light', 'right', 'special', 'super']);
+});
+
+// --- KOF FEEL (rev 3): split-chord hold, fat-finger guard, active-only lunges ---
+
+test('split chord (rules-level): Special then Heavy 1-3 frames later fires the super', () => {
+  assert.equal(SPECIAL_HOLD_FRAMES, 3);
+  // Rules-level split chord: the two halves arrive as SEPARATE events
+  // (Special alone, then Heavy alone) — the live failure mode, where the
+  // Special used to fire on the first read before Heavy ever arrived.
+  for (const gap of [1, 2, 3]) {
+    const m = createMatch('wukong', 'thor');
+    toFight(m);
+    closeUp(m);
+    m.fighters[0].meter = 100;
+    stepN(m, [{ special: true }, IDLE], 1); // Special half alone
+    for (let i = 1; i < gap; i += 1) stepN(m, [IDLE, IDLE], 1);
+    stepN(m, [{ heavy: true }, IDLE], 1); // Heavy half, `gap` frames later
+    assert.equal(m.fighters[0].attack?.name, 'Seventy-Two Transformations',
+      `gap ${gap}: split chord must fire the super, got ${m.fighters[0].attack?.name}`);
+    assert.equal(m.fighters[0].meter, 0, `gap ${gap}: super spends the whole meter`);
+    assert.ok(m.events.some((e) => e.type === 'super'), `gap ${gap}: super event fired`);
+  }
+});
+
+test('split chord: Special alone at full meter still fires the special (no Heavy, no super)', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 10);
+  assert.equal(m.fighters[0].attack?.name, 'Cloud Somersault',
+    'the held Special fires normally once the chord window passes');
+  assert.equal(m.fighters[0].meter, METER_MAX, 'a lone Special never spends meter');
+  assert.ok(!m.events.some((e) => e.type === 'super'), 'no super fired');
+});
+
+test('split chord boundary: Heavy 4 frames after Special is too late — the Special stands', () => {
+  // By design: the hold covers gaps of 1-3 frames. A 4-frame gap is past
+  // the hold, so the Special has already started — and the fat-finger
+  // guard below refuses to convert it into a super afterwards.
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 3);
+  stepN(m, [{ heavy: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 20);
+  assert.equal(m.fighters[0].attack?.name, 'Cloud Somersault',
+    'a 4-frame gap must not become a super');
+  assert.equal(m.fighters[0].meter, METER_MAX, 'meter untouched');
+});
+
+test('fat-finger guard: Heavy tapped at attackT 4-6 of a fast Special does NOT super', () => {
+  // Athena Aegis Counter: startup 4. Special pressed at full meter, Heavy
+  // tapped once the Counter is already running (attackT 4, then again at
+  // attackT 6) — the chord's Special half is the press that launched the
+  // Counter, so the cancel is refused and the Special runs its course.
+  const m = createMatch('athena', 'thor');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true, right: true }, IDLE], 1); // forward+special = Aegis Counter
+  stepN(m, [IDLE, IDLE], 6); // hold (3f) + attackT 4 reached
+  stepN(m, [{ heavy: true }, IDLE], 1); // Heavy at attackT 4
+  assert.equal(m.fighters[0].attack?.name, 'Aegis Counter', 'Heavy at attackT 4 must not super');
+  stepN(m, [IDLE, IDLE], 1);
+  stepN(m, [{ heavy: true }, IDLE], 1); // Heavy at attackT 6
+  assert.equal(m.fighters[0].attack?.name, 'Aegis Counter', 'Heavy at attackT 6 must not super');
+  assert.equal(m.fighters[0].meter, METER_MAX, 'meter untouched by the refused chord');
+  stepN(m, [IDLE, IDLE], 20);
+  assert.equal(m.fighters[0].meter, METER_MAX, 'no super fired late either');
+});
+
+test('lunge: Bull Charge does not move during startup, runs only on active frames', () => {
+  const m = createMatch('baal', 'thor');
+  toFight(m);
+  m.fighters[0].x = 300; m.fighters[1].x = 800; // far apart: no body push
+  m.fighters[0].facing = 1; m.fighters[1].facing = -1;
+  stepN(m, [{ special: true, right: true }, IDLE], 1); // Bull Charge: 16/6/20
+  const x0 = m.fighters[0].x;
+  while (m.fighters[0].attackT < 15) {
+    stepMatch(m, [IDLE, IDLE]);
+    assert.equal(m.fighters[0].x, x0, `charge must not move during startup (attackT=${m.fighters[0].attackT})`);
+  }
+  stepN(m, [IDLE, IDLE], 6); // attackT 16..21: the 6 active frames
+  assert.equal(m.fighters[0].x - x0, 42, `charge runs 7px x 6 active frames (moved ${m.fighters[0].x - x0})`);
+});
+
+test('lunge: Spear Vault and Garuda Dive stay grounded through startup, launch at active', () => {
+  // Athena Spear Vault: 11f startup, 4f active.
+  const m = createMatch('athena', 'thor');
+  toFight(m);
+  m.fighters[0].x = 300; m.fighters[1].x = 800;
+  m.fighters[0].facing = 1; m.fighters[1].facing = -1;
+  stepN(m, [{ special: true }, IDLE], 1);
+  const x0 = m.fighters[0].x;
+  while (m.fighters[0].attackT < 10) {
+    stepMatch(m, [IDLE, IDLE]);
+    assert.equal(m.fighters[0].onGround, true, `vault grounded during startup (attackT=${m.fighters[0].attackT})`);
+    assert.equal(m.fighters[0].x, x0, 'vault does not drift during startup');
+  }
+  stepMatch(m, [IDLE, IDLE]); // attackT 11: first active frame
+  assert.equal(m.fighters[0].onGround, false, 'vault launches on its first active frame');
+  // Gatotkaca Garuda Dive: 12f startup, 6f active.
+  const m2 = createMatch('gatotkaca', 'thor');
+  toFight(m2);
+  m2.fighters[0].x = 300; m2.fighters[1].x = 800;
+  m2.fighters[0].facing = 1; m2.fighters[1].facing = -1;
+  stepN(m2, [{ special: true, right: true }, IDLE], 1);
+  const x2 = m2.fighters[0].x;
+  while (m2.fighters[0].attackT < 11) {
+    stepMatch(m2, [IDLE, IDLE]);
+    assert.equal(m2.fighters[0].onGround, true, `dive grounded during startup (attackT=${m2.fighters[0].attackT})`);
+    assert.equal(m2.fighters[0].x, x2, 'dive does not drift during startup');
+  }
+  stepMatch(m2, [IDLE, IDLE]); // attackT 12: first active frame
+  assert.equal(m2.fighters[0].onGround, false, 'dive launches on its first active frame');
+});
+
+test('lunge: lungeTravelPx matches the active-frame travel (charge 42, dive 54, vault/somersault 30)', () => {
+  const byId = (id) => FIGHTERS.find((f) => f.id === id);
+  assert.equal(lungeTravelPx(byId('baal').specials[1]), 42, 'Bull Charge: 7px x 6 active');
+  assert.equal(lungeTravelPx(byId('poseidon').specials[2]), 42, 'Sea Horse Charge: 7px x 6 active');
+  assert.equal(lungeTravelPx(byId('gatotkaca').specials[1]), 54, 'Garuda Dive: 6px x 1.5 x 6 active');
+  assert.equal(lungeTravelPx(byId('athena').specials[0]), 30, 'Spear Vault: 5px x 1.5 x 4 active');
+  assert.equal(lungeTravelPx(byId('wukong').specials[0]), 30, 'Cloud Somersault: 5px x 1.5 x 4 active');
+  assert.equal(lungeTravelPx(byId('wukong').light), 0, 'a plain strike lunges nowhere');
+});
+
+test('fallback cpuInput: no instant block — first block lands only after the 8f reaction delay', () => {
+  const m = createMatch('wukong', 'thor', 'cpu');
+  toFight(m);
+  // P2 ~200px away: close enough to schedule a block (<260), far enough
+  // to keep walking in (no attacks of its own to muddy the trace).
+  m.fighters[0].x = 380; m.fighters[1].x = 580;
+  m.fighters[0].facing = 1; m.fighters[1].facing = -1;
+  // Sequenced rng: first 3 calls 0.1 (jump check, +8f delay, wantBlock
+  // yes), then 0.9 (no jumps, no attacks of its own).
+  let n = 0;
+  const rng = () => (++n <= 3 ? 0.1 : 0.9);
+  const blocks = [];
+  for (let i = 0; i < 20; i += 1) {
+    const input = cpuInput(m, 1, rng);
+    blocks.push(input.block);
+    stepMatch(m, [i === 0 ? { light: true } : IDLE, input]);
+    if (m.phase !== 'fight') break;
+  }
+  for (let k = 1; k <= 7; k += 1) {
+    assert.equal(blocks[k], false, `fallback blocked ${k} frame(s) after the attack started — faster than the 8f reaction delay`);
+  }
+  assert.ok(blocks.slice(8, 16).some(Boolean), 'a scheduled block fires once the delay elapses');
 });

@@ -14,6 +14,25 @@
 // the attacker's recovery; frame data, damage, hitstun and stun are
 // untouched, and the hitstun-decay + juggle-cap-1 + knockdown anti-infinite
 // rules still apply in full.
+//
+// KOF FEEL (rev 3, chord race + fat-finger fix): a fresh Special pressed
+// at full meter is HELD up to SPECIAL_HOLD_FRAMES steps before it fires,
+// so a Heavy pressed 1-3 frames later still completes the super chord
+// instead of being stranded mid-Special (the chord race). The hold only
+// applies at full meter and only to a fresh idle dispatch — cancels fire
+// immediately, and a short-meter Special fires at once. Conversely, a
+// super chord may only cancel out of a Special when the chord was formed
+// by a FRESH Special press (or the one-press alt-super) after that Special
+// started: a Heavy tapped 4-6 frames after the Special press — the
+// fat-finger case, whose Special half is the very press that launched the
+// Special — can no longer convert the running Special into a super.
+//
+// LUNGES (rev 3): charge / vault / dive / somersault moves only travel
+// once their active frames start. Before that they stay planted (and
+// grounded): no +7px/step charge run-up through startup, no airborne
+// frame-0 vault/dive. lungeTravelPx() is the single source of truth for
+// how far a lunge carries during its active frames; rules/cpu.js reads it
+// to keep its effective-range estimates in sync.
 
 import { ARENA, ROUND_SECONDS, METER_MAX, fighterById } from '../fighters.js';
 
@@ -21,13 +40,32 @@ export const GRAVITY = 0.9;
 export const WALK_PUSH = 2.2;
 // Input buffer lifetime, in rules frame-steps (not wall time).
 export const INPUT_BUFFER_FRAMES = 5;
+// How long a fresh Special at full meter waits for a Heavy half to turn it
+// into a super chord (frames; split-chord gaps of 1-3 frames are covered).
+export const SPECIAL_HOLD_FRAMES = 3;
+// Per-frame lunge speeds (px/step) during ACTIVE frames only.
+export const CHARGE_SPEED = 7;
+export const VAULT_SPEED = 5; // vault / somersault vx; physics adds +50% (see below)
+export const DIVE_SPEED = 6;  // dive vx; physics adds +50% (see below)
+
+// Active-frame travel of a lunge move: the distance it carries its
+// attacker while its hitbox is live. Charge runs at CHARGE_SPEED;
+// vault / somersault / dive also pick up the +50% airborne physics boost
+// (stepMatch adds vx * 0.5 while the move is in its active frames).
+export function lungeTravelPx(move) {
+  if (!move) return 0;
+  if (move.kind === 'charge') return CHARGE_SPEED * (move.active || 0);
+  if (move.kind === 'vault' || move.kind === 'somersault') return VAULT_SPEED * 1.5 * (move.active || 0);
+  if (move.kind === 'dive') return DIVE_SPEED * 1.5 * (move.active || 0);
+  return 0;
+}
 
 function makeFighter(def, x, facing) {
   return {
     def, x, y: ARENA.groundY, vx: 0, vy: 0, facing,
     hp: def.hp, maxHp: def.hp, meter: 0,
     state: 'idle', stateT: 0, attack: null, attackT: 0, attackHits: 0,
-    attackTier: null, buffer: null,
+    attackTier: null, buffer: null, pressSeq: 0,
     hasHit: false, blocking: false, onGround: true,
     stun: 0, combo: 0, juggled: false, invuln: 0, armor: 0,
     countering: false, slow: 0, down: false, downT: 0,
@@ -117,8 +155,13 @@ function tryAttack(match, i, move, kind, tier, isCancel = false) {
     f.facing = -o.facing;
     match.events.push({ type: 'teleport', by: i });
   }
-  if (kind === 'vault' || kind === 'somersault') { f.vy = -11; f.vx = f.facing * 5; f.onGround = false; }
-  if (kind === 'dive') { f.vy = -13; f.vx = f.facing * 6; f.onGround = false; }
+  if (kind === 'vault' || kind === 'somersault' || kind === 'dive') {
+    // NO launch here: the lunge only leaves the ground when its active
+    // frames start (stepFighter fires it at attackT === startup, next to
+    // fireSpecial). Launching at frame 0 used to carry vault / dive /
+    // somersault 50-117px forward — and airborne — before the first active
+    // frame, so the nominal range was a lie.
+  }
   return started;
 }
 
@@ -141,9 +184,13 @@ function fireSpecial(match, i, move) {
       // three (the designed 240) instead of only the middle one. Dodging is
       // by blocking or jumping, not by standing still. A single Storm Call
       // (special) lands exactly on the opponent's position at cast time and
-      // stays fixed, dodgeable by walking away. (The old code centred a
-      // 3-strike spread even for the single strike, so it landed 90px off
-      // target and always missed a still opponent.)
+      // stays fixed. Walking away only escapes it for the fastest walkers:
+      // the 12f telegraph at 46px radius needs ~3.9px/f, so Wukong (4.6px/f,
+      // ~55px) slips out by a hair while Thor (2.9px/f, ~35px) cannot walk
+      // clear at all — for him the dodge is block or jump, not footwork.
+      // (The old comment claimed it was "dodgeable by walking away" for
+      // everyone; the numbers say otherwise. Telegraph and radius are
+      // untouched — this is a comment fix only, not a balance change.)
       const tracking = kind === 'superStorm';
       match.strikes.push({ x: o.x + (tracking ? (k - 1) * 24 : 0), delay: (move.telegraph || 12) + k * 14, dmg: kind === 'superStorm' ? Math.round(move.dmg / 3) : move.dmg, owner: i, telegraph: true, wide: !!move.wide, track: tracking, offset: (k - 1) * 24 });
     }
@@ -344,12 +391,24 @@ function resolveAttackHit(match, i) {
 
 // --- Input buffer + cancel windows (KOF feel) ---
 // One buffered attack intent per fighter:
-//   { action: 'light'|'heavy'|'special'|'super', toward, down, special, age }
+//   { action: 'light'|'heavy'|'special'|'super', toward, down, special, age,
+//     id, atkT, viaAlt }
 // `toward` / `down` freeze the directional intent at press time (which
 // special fires); `special` records whether the press included the Special
 // key, so a chord without a full meter can still fall back to the special.
-// Latest press wins. The buffer ages in rules frame-steps and expires after
-// INPUT_BUFFER_FRAMES steps without a valid window.
+// `id` is a per-fighter press counter (a fresh Special edge gets a fresh
+// id); `atkT` is the current move's attackT at capture time (-1 when not
+// mid-attack); `viaAlt` marks a one-press alt-super (Space / Enter /
+// Shift: super with no Special or Heavy edge). Latest press wins. The
+// buffer ages in rules frame-steps and expires after INPUT_BUFFER_FRAMES
+// steps without a valid window.
+//
+// SPLIT-CHORD UPGRADE: a Heavy pressed while a fresh Special is still
+// being held for its chord window (idle, age <= SPECIAL_HOLD_FRAMES)
+// upgrades that pending Special into a super instead of overwriting it —
+// that is the rules-level half of the chord race fix (the other half is
+// the dispatch hold in stepFighter, which keeps the Special from firing
+// before the Heavy can arrive).
 function captureAttackInput(f, o, input) {
   const chord = !!(input.super || (input.special && input.heavy));
   let action = null;
@@ -358,9 +417,22 @@ function captureAttackInput(f, o, input) {
   else if (input.light) action = 'light';
   else if (input.heavy) action = 'heavy';
   if (!action) return;
+  // Split chord: Heavy lands 1-3 frames after a held Special.
+  if (action === 'heavy' && f.state !== 'attack' && f.buffer && f.buffer.action === 'special'
+    && f.buffer.age <= SPECIAL_HOLD_FRAMES) {
+    f.buffer.action = 'super';
+    f.buffer.special = true; // the pending Special half is real: short meter falls back to it
+    f.buffer.age = 0;
+    return;
+  }
   const dir = (input.left ? -1 : 0) + (input.right ? 1 : 0);
   const toward = o.x > f.x ? 1 : -1;
-  f.buffer = { action, toward: dir === toward, down: !!input.down, special: !!input.special, age: 0 };
+  f.pressSeq += 1;
+  f.buffer = {
+    action, toward: dir === toward, down: !!input.down, special: !!input.special, age: 0,
+    id: f.pressSeq, atkT: f.state === 'attack' ? f.attackT : -1,
+    viaAlt: !!input.super && !input.special && !input.heavy,
+  };
 }
 
 function dispatchSpecial(match, i, cand, isCancel = false) {
@@ -402,7 +474,15 @@ function isLightMove(f) {
 // hitstun and the defender's stun are untouched:
 //   normal -> special : active frames + first half of recovery, hit or whiff
 //   special -> super  : same window, full meter only (tryAttack enforces
-//     the meter and spends it; a short meter fails, never falls back)
+//     the meter and spends it; a short meter fails, never falls back) —
+//     AND only when the chord was formed by a FRESH Special press after
+//     this Special started (cand.special) or by the one-press alt-super
+//     (cand.viaAlt). A chord whose Special half is the very press that
+//     launched the running Special — Heavy tapped 4-6 frames after the
+//     Special press, while the Special key is still held — is a fat-finger,
+//     not a cancel: it is refused here and ages out of the buffer. The
+//     split-chord case never reaches this rule at all: it completes during
+//     the idle dispatch hold and fires as a super from neutral.
 //   light -> heavy / light -> special ON HIT: the window opens the moment
 //     the light lands (hasHit) and stays open until the move ends, second
 //     half of recovery included. A whiffed light can never cancel to heavy.
@@ -420,7 +500,8 @@ function tryCancel(match, i) {
   let ok = false;
   if (cand.action === 'special' && f.attackTier === 'normal' && (inWindow || onHitLight)) ok = true;
   else if (cand.action === 'heavy' && onHitLight) ok = true;
-  else if (cand.action === 'super' && f.attackTier === 'special' && inWindow) ok = true;
+  else if (cand.action === 'super' && f.attackTier === 'special' && inWindow
+    && (cand.special || cand.viaAlt)) ok = true;
   if (!ok) return false;
   return dispatchAttack(match, i, cand, true);
 }
@@ -465,8 +546,14 @@ function stepFighter(match, i, input) {
   if (f.state === 'attack') {
     const m = f.attack;
     f.attackT += 1; f.stateT += 1;
-    if (m.kind === 'charge') f.x += f.facing * 7; // Bull Charge runs forward through its active frames
+    // Charge runs forward ONLY during its active frames: the 16f startup
+    // used to add +7px/step (+105px) before the first active frame.
+    if (m.kind === 'charge' && f.attackT >= m.startup && f.attackT < m.startup + m.active) f.x += f.facing * CHARGE_SPEED;
     if (f.attackT === m.startup) fireSpecial(match, i, m);
+    // Vault / dive / somersault leave the ground when their active frames
+    // start — never during startup, never at frame 0.
+    if (f.attackT === m.startup && (m.kind === 'vault' || m.kind === 'somersault')) { f.vy = -11; f.vx = f.facing * VAULT_SPEED; f.onGround = false; }
+    if (f.attackT === m.startup && m.kind === 'dive') { f.vy = -13; f.vx = f.facing * DIVE_SPEED; f.onGround = false; }
     if (f.attackT >= m.startup && f.attackT < m.startup + m.active) resolveAttackHit(match, i);
     // A counter reply can put the attacker in hitstun mid-swing: leave the
     // stun alone instead of letting the attack-end branch clobber it.
@@ -504,7 +591,18 @@ function stepFighter(match, i, input) {
   // Order matters: the chord is checked before light/heavy, or the heavy
   // half of the chord would eat the input. The buffered (or just-pressed)
   // attack fires here, on the first frame the fighter is actionable.
-  if (f.buffer && dispatchAttack(match, i, f.buffer)) f.buffer = null;
+  //
+  // CHORD HOLD: a fresh Special at full meter waits up to
+  // SPECIAL_HOLD_FRAMES steps before firing, so a Heavy pressed 1-3 frames
+  // after the Special still upgrades the pending buffer into a super
+  // (captureAttackInput) instead of arriving one frame too late. A
+  // short-meter Special fires at once — there is no chord to wait for —
+  // and so does any Special whose hold already elapsed.
+  if (f.buffer) {
+    const held = f.buffer.action === 'special' && f.meter >= METER_MAX
+      && f.buffer.age < SPECIAL_HOLD_FRAMES;
+    if (!held && dispatchAttack(match, i, f.buffer)) f.buffer = null;
+  }
 }
 
 function stepProjectiles(match) {
@@ -664,7 +762,11 @@ export function stepMatch(match, inputs) {
       if (f.y >= ARENA.groundY) { f.y = ARENA.groundY; f.vy = 0; f.onGround = true; if (f.state === 'jump') f.state = 'idle'; }
     }
     f.x += f.vx;
-    if (f.state === 'attack' && f.attack && (f.attack.kind === 'vault' || f.attack.kind === 'dive')) f.x += f.vx * 0.5;
+    // Airborne lunge boost (+50% vx) only while the move's active frames
+    // are live — during startup the move is still grounded and planted,
+    // and during recovery it keeps only its base vx as momentum.
+    if (f.state === 'attack' && f.attack && (f.attack.kind === 'vault' || f.attack.kind === 'dive')
+      && f.attackT >= f.attack.startup && f.attackT < f.attack.startup + f.attack.active) f.x += f.vx * 0.5;
     f.x = Math.max(ARENA.left, Math.min(ARENA.right, f.x));
   }
   const [a, b] = match.fighters;
@@ -697,8 +799,26 @@ export function rematch(match) {
   return createMatch(p1, p2, match.mode);
 }
 
+// Fallback CPU state, kept on the match so the stateless-looking
+// cpuInput() can still schedule a reaction-delayed block. (The real
+// VS-CPU brain lives in rules/cpu.js; this fallback is only used before
+// its dynamic import resolves.)
+function fallbackCpuState(match, me) {
+  if (!match._fallbackCpu) match._fallbackCpu = {};
+  if (!match._fallbackCpu[me]) {
+    match._fallbackCpu[me] = { reactAt: -1, wantBlock: false, lastAttack: null, lastAttackEnd: -1e9 };
+  }
+  return match._fallbackCpu[me];
+}
+
 // Simple CPU brain for practice mode: returns an input object each frame.
 // Approach when far, block sometimes when the opponent attacks, punish in range.
+// The block is NEVER instant: when the opponent starts an attack it is only
+// SCHEDULED, and fires 8-12 frames later — and only ~40% of the time even
+// then — exactly the reaction shape of the real brain in rules/cpu.js. A
+// block scheduled just before a fast jab ends still lands as a short
+// "late block" (up to 25 frames after the attack ended), which is what
+// catches the next hit of a jab string.
 export function cpuInput(match, me, rng = Math.random) {
   const f = match.fighters[me];
   const o = match.fighters[1 - me];
@@ -706,8 +826,27 @@ export function cpuInput(match, me, rng = Math.random) {
   const toward = o.x > f.x ? 'right' : 'left';
   const away = toward === 'right' ? 'left' : 'right';
   const input = { left: false, right: false, jump: false, block: false, light: false, heavy: false, special: false, down: false };
+  const fb = fallbackCpuState(match, me);
+  // Observe: opponent attack starts (public state only, never input).
+  if (o.state === 'attack' && o.attack && o.attack !== fb.lastAttack) {
+    fb.lastAttack = o.attack;
+    if (dist < 260 && o.attackT <= 2) {
+      fb.reactAt = match.time + 8 + Math.floor(rng() * 5);
+      fb.wantBlock = rng() < 0.4;
+    }
+  } else if (o.state !== 'attack') {
+    if (fb.lastAttack) fb.lastAttackEnd = match.time;
+    fb.lastAttack = null;
+  }
   if (match.phase !== 'fight' || f.state === 'attack' || f.state === 'hitstun' || f.state === 'blockstun') return input;
-  if (o.state === 'attack' && dist < 140 && rng() < 0.4) { input.block = true; return input; }
+  // Execute: a scheduled block whose reaction delay has elapsed.
+  if (fb.wantBlock && match.time >= fb.reactAt && dist < 260
+    && (o.state === 'attack' || match.time - fb.lastAttackEnd <= 25)) {
+    fb.wantBlock = false;
+    input.block = true;
+    return input;
+  }
+  if (match.time > fb.reactAt) fb.wantBlock = false; // the moment passed; don't linger
   if (f.meter >= METER_MAX && dist < 200 && rng() < 0.5) { input.special = true; input.heavy = true; input.super = true; return input; }
   if (dist > 170) { input[toward] = true; if (rng() < 0.06) input.jump = true; return input; }
   if (dist > 90 && rng() < 0.2) { input.special = true; return input; }

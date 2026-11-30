@@ -224,3 +224,38 @@ test('CPU fires its super at full meter in close range (and only then)', () => {
   assert.ok(m.events.some((e) => e.type === 'super')
     || m.fighters[0].hp < m.fighters[0].maxHp, 'the super never landed or fired');
 });
+
+test('CPU matchup: slow Thor is no longer shut out by rusher Wukong (Red Team §3-A)', () => {
+  // Regression guard for the 920-0 shutout: CPU Thor vs CPU Wukong used
+  // to land 2 hits in 60s (Wukong jab 4f always beat Thor light 12f plus
+  // the reaction delay). The brain now blocks jab strings more (70% /
+  // longer hold vs a fast jabber), weights its slow jab down against a
+  // faster one, prefers its faster heavy / grab, and punishes the moment
+  // the foe's attack ends. Both directions must be a real fight now.
+  function runCpuVsCpu(p1Id, p2Id, seedA, seedB) {
+    const m = createMatch(p1Id, p2Id, 'cpu');
+    toFight(m);
+    const cpu1 = createCpuController(mulberry32(seedA));
+    const cpu2 = createCpuController(mulberry32(seedB));
+    const hpPrev = [m.fighters[0].hp, m.fighters[1].hp];
+    const hits = [0, 0];
+    let steps = 0;
+    while (m.phase === 'fight' && steps < 3600) {
+      const inputs = [cpu1.nextInput(m, 0), cpu2.nextInput(m, 1)];
+      assertValidInput(inputs[0]);
+      assertValidInput(inputs[1]);
+      stepMatch(m, inputs);
+      steps += 1;
+      for (let i = 0; i < 2; i += 1) {
+        if (m.fighters[i].hp < hpPrev[i]) { hits[1 - i] += 1; hpPrev[i] = m.fighters[i].hp; }
+      }
+    }
+    return { steps, hp: [m.fighters[0].hp, m.fighters[1].hp], hits, dealt: [m.fighters[1].maxHp - m.fighters[1].hp, m.fighters[0].maxHp - m.fighters[0].hp] };
+  }
+  const t = runCpuVsCpu('thor', 'wukong', 11, 22);
+  assert.ok(t.hits[0] >= 8, `CPU Thor landed only ${t.hits[0]} hits on Wukong (shutout regression)`);
+  assert.ok(t.dealt[0] >= 400, `CPU Thor dealt only ${t.dealt[0]} damage to Wukong (shutout regression)`);
+  const w = runCpuVsCpu('wukong', 'thor', 11, 22);
+  assert.ok(w.hits[0] >= 8, `CPU Wukong landed only ${w.hits[0]} hits on Thor`);
+  assert.ok(w.dealt[0] >= 400, `CPU Wukong dealt only ${w.dealt[0]} damage to Thor`);
+});

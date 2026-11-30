@@ -1,11 +1,15 @@
 // FIGHTING GODS — keyboard input. Two players share one keyboard.
 // Directions are ARENA-ABSOLUTE: out.left means the physical left key, and
-// out.right the physical right key, for both players. The rules
-// (stepFighter) interpret them against each fighter's facing, so P2 — who
-// faces left — walks toward P1 with ArrowRight, exactly like P1 walks
-// toward P2 with D. (An earlier version returned toward/away here while the
-// rules read them as absolute, which inverted P2's walk and swapped P2's
-// forward/back special selection.)
+// out.right the physical right key, for both players. stepFighter uses the
+// direction straight as velocity (vx = dir * speed) with NO facing
+// conversion, so P2 — who faces left — walks TOWARD P1 with ArrowLeft and
+// AWAY with ArrowRight, exactly like P1 walks toward P2 with D and away
+// with A. (An earlier version returned toward/away here while the rules
+// read them as absolute, which inverted P2's walk and swapped P2's
+// forward/back special selection. Do not "fix" this back to facing-
+// relative: the forward special for P2 is the LEFT key, because forward
+// is where the opponent stands, and the rules resolve that from the
+// direction keys at press time.)
 //
 // Identity is ALWAYS e.code, never e.key: e.key depends on keyboard layout
 // (on some layouts ';' arrives as a dead key or a different character),

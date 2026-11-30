@@ -39,6 +39,7 @@
 //   cpu.reset();                                  // on every new round
 
 import { METER_MAX } from '../fighters.js';
+import { lungeTravelPx } from './fight.js';
 
 // Input fields stepMatch understands. Anything else is rejected by the
 // test-suite; keep this list in sync with rules/fight.js + input.js.
@@ -143,8 +144,11 @@ export function createCpuController(rng = Math.random) {
         if (dist > 150) weight = 12;
       } else if (kind === 'charge' || kind === 'vault' || kind === 'dive' || kind === 'somersault') {
         // Leaping / charging moves carry the fighter forward, so they reach
-        // a little past their nominal range.
-        if (dist <= range + 80) weight = 26;
+        // a little past their nominal range — exactly as far as their
+        // active frames carry them (rules/fight.js lungeTravelPx: charge
+        // 42px, dive 54px, vault / somersault 30px). The old +80 was the
+        // pre-fix startup run-up, which no longer exists.
+        if (dist <= range + lungeTravelPx(move)) weight = 26;
       } else if (MELEE_KINDS.has(kind)) {
         if (dist <= range) weight = 26;
       }
@@ -172,22 +176,23 @@ export function createCpuController(rng = Math.random) {
     const towardKey = foe.x > me.x ? 'right' : 'left';
     const awayKey = towardKey === 'right' ? 'left' : 'right';
 
-    // While attacking / stunned / down / KO the engine ignores input
-    // anyway; stay neutral instead of mashing.
-    if (me.state === 'attack' || me.state === 'hitstun' || me.state === 'blockstun'
-      || me.state === 'down' || me.state === 'ko') {
-      if (me.hp < lastHp) lastHp = me.hp;
-      return blankInput();
-    }
-
-    // --- Observe: opponent attack starts (public state only, never input).
+    // Observe runs even while I am attacking / stunned / down: the brain
+    // SEES the opponent's attack start while it cannot act yet, and the
+    // block is already scheduled by the time I recover. (Before this, the
+    // early return below skipped observation entirely mid-swing, so an
+    // aggressive CPU that chained attacks never scheduled a block at all.)
     // A fresh attack schedules a block 8-12 frames out, and only half the
-    // time — the AI reacts like a human, not a frame-perfect wall.
+    // time — the AI reacts like a human, not a frame-perfect wall. Against
+    // a fast jabber (opponent light startup <= 6f: Wukong 4f, Anubis /
+    // Mami 5f) the block is likelier (70%) and held longer, because a slow
+    // fighter's own jab (Thor 12f, Kanaloa 12f) can never win the trade —
+    // blocking the string and punishing after it is their whole game.
+    // The 8f floor never moves: a reaction faster than that is not human.
     if (foe.state === 'attack' && foe.attack && foe.attack !== lastOppAttack) {
       lastOppAttack = foe.attack;
       if (dist < 260 && foe.attackT <= 2) {
         reactAt = frame + 8 + Math.floor(rng() * 5);
-        wantBlock = rng() < 0.5;
+        wantBlock = rng() < (foe.def.light.startup <= 6 ? 0.7 : 0.5);
       }
     } else if (foe.state !== 'attack') {
       // Remember when the last attack ended: a reaction that lands after
@@ -225,13 +230,24 @@ export function createCpuController(rng = Math.random) {
       }
     }
 
+    // While attacking / stunned / down / KO the engine ignores input
+    // anyway; stay neutral instead of mashing. (Observation above already
+    // ran: a block scheduled mid-swing is waiting when I recover.)
+    if (me.state === 'attack' || me.state === 'hitstun' || me.state === 'blockstun'
+      || me.state === 'down' || me.state === 'ko') {
+      if (me.hp < lastHp) lastHp = me.hp;
+      return blankInput();
+    }
+
     // --- Execute: a scheduled block whose reaction delay has elapsed.
     // It fires while the attack is still in flight, or shortly after it
     // ended (the late-block case above) — never before the delay.
     if (wantBlock && frame >= reactAt && dist < 260
       && (foe.state === 'attack' || frame - lastFoeAttackEnd <= 25)) {
       wantBlock = false;
-      blockUntil = frame + 10 + Math.floor(rng() * 8);
+      // A longer hold against a fast jabber: it catches the next hit of
+      // the string, not just the one that was telegraphed.
+      blockUntil = frame + 10 + Math.floor(rng() * 8) + (foe.def.light.startup <= 6 ? 8 : 0);
     }
     if (frame <= blockUntil) {
       const input = blankInput();
@@ -254,6 +270,17 @@ export function createCpuController(rng = Math.random) {
       input.jump = true;
       input[towardKey] = true;
       return input;
+    }
+
+    // --- Punish window: the foe's attack just ended and I am in range.
+    // Bring a short movement-thinking-tick forward so I answer at once
+    // instead of waiting out a 6-12f gap while the punish window closes.
+    // A long post-attack pause (after one of MY attacks) is untouched:
+    // only ticks <= 12 frames out are pulled forward.
+    const punishReach = Math.max(effRange(me.def.light, me, foe), effRange(me.def.heavy, me, foe));
+    if (frame - lastFoeAttackEnd <= 6 && me.onGround && nextDecisionAt > frame
+      && nextDecisionAt - frame <= 12 && dist <= punishReach) {
+      nextDecisionAt = frame;
     }
 
     // --- Decide: only on a thinking tick (every 6-12 frames), then hold
@@ -313,10 +340,16 @@ export function createCpuController(rng = Math.random) {
       }
 
       // IN RANGE: mix light / heavy / an eligible special, with a small
-      // chance to just space out instead of mashing.
+      // chance to just space out instead of mashing. Move choice is
+      // speed-aware: a jab slower than the foe's jab loses every trade,
+      // so its weight scales down with the startup ratio (Thor 12f vs
+      // Wukong 4f: 45 -> 15), and a heavy faster than the fighter's own
+      // light (Thor Headbutt 9f < Hammer Swing 12f) is preferred instead.
       const candidates = [];
-      if (d <= effRange(def.light, f, o)) candidates.push({ kind: 'light', weight: 45, move: def.light });
-      if (d <= effRange(def.heavy, f, o)) candidates.push({ kind: 'heavy', weight: 25, move: def.heavy });
+      const lightWeight = Math.max(10, Math.round(45 * Math.min(1, o.def.light.startup / def.light.startup)));
+      const heavyWeight = def.heavy.startup < def.light.startup ? 35 : 25;
+      if (d <= effRange(def.light, f, o)) candidates.push({ kind: 'light', weight: lightWeight, move: def.light });
+      if (d <= effRange(def.heavy, f, o)) candidates.push({ kind: 'heavy', weight: heavyWeight, move: def.heavy });
       const special = pickSpecial(f, o, d, m, idx);
       if (special) candidates.push({ kind: 'special', weight: 30, move: special.move, index: special.index });
       if (candidates.length > 0 && rng() < 0.8) {
