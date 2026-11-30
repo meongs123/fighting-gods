@@ -194,6 +194,78 @@ export function drawKoBurst(fx, b) {
   }
 }
 
+// ---- comic combo pop-up: bold outlined floating text ----
+// River City Ransom / Double Dragon arcade style: heavy fill, thick dark
+// outline, slight tilt, pop-in scale, then float up + fade. Text is a
+// Phaser Text object, not Graphics — Graphics cannot draw glyphs.
+// spawnComicPop owns the look + the whole life of the pop (pop-in, short
+// hold, float up + fade, destroy, then opts.onDone), so the scene only
+// decides WHEN one fires (a real hit event with combo >= 2). Draw-only:
+// no match state, no input, no hit-stop involvement. Returns the Text,
+// or null when the scene cannot add text.
+export function comboPopText(combo) {
+  return combo >= 3 ? `${combo} COMBO!` : `${combo} HIT!`;
+}
+
+export function spawnComicPop(scene, x, y, text, opts = {}) {
+  if (!scene || !scene.add || typeof scene.add.text !== 'function') return null;
+  const size = opts.size || 30;
+  const pop = scene.add.text(x, y, text, {
+    fontFamily: 'system-ui, sans-serif',
+    fontSize: `${size}px`,
+    fontStyle: '900',
+    color: opts.color || '#ffd94a',
+  }).setOrigin(0.5).setStroke('#1c1430', 8).setDepth(50);
+  pop.setRotation(-0.07);
+  pop.setScale(0.4);
+  // Keep the whole line on screen: clamp x by the measured half-width —
+  // a long "10 COMBO!" at the wall would otherwise clip at the edge.
+  const halfW = pop.width / 2;
+  pop.setX(Math.max(halfW + 6, Math.min(ARENA.width - halfW - 6, x)));
+  if (!scene.tweens) {
+    if (scene.time) scene.time.delayedCall(850, () => { pop.destroy(); if (opts.onDone) opts.onDone(); });
+    return pop;
+  }
+  scene.tweens.add({ targets: pop, scaleX: 1.15, scaleY: 1.15, duration: 110, ease: 'Back.easeOut' });
+  scene.tweens.add({ targets: pop, scaleX: 1, scaleY: 1, duration: 90, delay: 110, ease: 'Quad.easeOut' });
+  scene.tweens.add({
+    targets: pop, y: y - 34, alpha: 0, duration: 520, delay: 260,
+    ease: 'Quad.easeIn', onComplete: () => { pop.destroy(); if (opts.onDone) opts.onDone(); },
+  });
+  return pop;
+}
+
+// ---- small KO! label above the fallen fighter ----
+// In addition to the big centred K.O.! splash (untouched): a small red KO!
+// that pops above the loser's head while they are down, so the KO reads at
+// the fighter, not just at the screen centre. Same comic look, smaller
+// type, longer hold (~1.4 s) to cover the KO slow-mo + round end.
+export function spawnKoLabel(scene, x, y, opts = {}) {
+  if (!scene || !scene.add || typeof scene.add.text !== 'function') return null;
+  const label = scene.add.text(x, y, 'KO!', {
+    fontFamily: 'system-ui, sans-serif',
+    fontSize: '22px',
+    fontStyle: '900',
+    color: '#ff5a4a',
+  }).setOrigin(0.5).setStroke('#1c1430', 6).setDepth(50);
+  label.setRotation(-0.06);
+  label.setScale(0.4);
+  // Same edge clamp as the combo pop (small text, but a wall KO must not clip).
+  const halfW = label.width / 2;
+  label.setX(Math.max(halfW + 6, Math.min(ARENA.width - halfW - 6, x)));
+  if (!scene.tweens) {
+    if (scene.time) scene.time.delayedCall(1400, () => { label.destroy(); if (opts.onDone) opts.onDone(); });
+    return label;
+  }
+  scene.tweens.add({ targets: label, scaleX: 1.1, scaleY: 1.1, duration: 120, ease: 'Back.easeOut' });
+  scene.tweens.add({ targets: label, scaleX: 1, scaleY: 1, duration: 90, delay: 120 });
+  scene.tweens.add({
+    targets: label, y: y - 16, alpha: 0, duration: 450, delay: 950,
+    ease: 'Quad.easeIn', onComplete: () => { label.destroy(); if (opts.onDone) opts.onDone(); },
+  });
+  return label;
+}
+
 // ---- super energy column + ground wave ----
 // column: { x, t, life } — a glowing vertical beam that grows up from the
 // ground at the super's spot, full screen height at its peak.

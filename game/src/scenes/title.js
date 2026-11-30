@@ -31,7 +31,7 @@ export class TitleScene extends Phaser.Scene {
         fontFamily: 'system-ui, sans-serif', fontSize: '11px', color: '#ffffff',
       }).setOrigin(0.5);
     });
-    this.add.text(480, 320, `12 GODS PLAYABLE · 27 IN THE PANTHEON · BEST OF 3 ROUNDS · 60 SECONDS`, {
+    this.add.text(480, 320, `12 GODS PLAYABLE • ARCADE & 2P DUEL • BEST OF 3 ROUNDS • 60 SECONDS`, {
       fontFamily: 'system-ui, sans-serif', fontSize: '15px', color: '#ffe9a8',
     }).setOrigin(0.5);
 
