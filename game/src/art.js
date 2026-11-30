@@ -129,134 +129,137 @@ export function drawCrowd(g, excitement, time) {
   }
 }
 
-// ---- fighters ----
 // Back-layer silhouette extras: drawn BEFORE the body so the torso overlaps
 // their roots. Each fighter gets one big, far-readable shape.
+// Units: u = half body-width (x), h fractions (y), R = s*10 (radii).
 function silhouetteExtras(g, def, s, h, pose) {
   const main = def.colors.main, second = def.colors.second, accent = def.colors.accent;
+  const u = (def.width * 1.18) / 2;
+  const R = s * 10;
   switch (def.silhouette) {
     case 'monkey': { // curved tail + long staff slung on the back
       g.lineStyle(5, 0x8a5a2a, 1);
-      g.lineBetween(-s * 0.3, -h * 0.4, -s * 0.62, -h * 0.58);
-      g.lineBetween(-s * 0.62, -h * 0.58, -s * 0.52, -h * 0.82);
+      g.lineBetween(-u * 0.3, -h * 0.4, -u * 0.95, -h * 0.58);
+      g.lineBetween(-u * 0.95, -h * 0.58, -u * 0.8, -h * 0.84);
       g.fillStyle(0x8a5a2a, 1);
-      g.fillCircle(-s * 0.5, -h * 0.84, s * 3.5);
+      g.fillCircle(-u * 0.78, -h * 0.86, R * 0.3);
       g.lineStyle(4, 0x6b4a22, 1);
-      g.lineBetween(-s * 0.42, -h * 0.28, -s * 0.18, -h * 0.98);
+      g.lineBetween(-u * 0.65, -h * 0.28, -u * 0.28, -h * 0.98);
       g.fillStyle(accent, 1);
-      g.fillCircle(-s * 0.18, -h * 0.98, s * 4);
+      g.fillCircle(-u * 0.28, -h * 0.98, R * 0.35);
       break;
     }
     case 'drums': { // thunder drums on the back, rims + drumsticks
       g.fillStyle(0x8a2a1e, 1);
-      g.fillCircle(-s * 0.36, -h * 0.6, s * 0.3);
-      g.fillCircle(-s * 0.32, -h * 0.36, s * 0.24);
+      g.fillCircle(-u * 0.85, -h * 0.6, R * 0.48);
+      g.fillCircle(-u * 0.78, -h * 0.36, R * 0.38);
       g.fillStyle(0xf2f2f2, 1);
-      g.fillCircle(-s * 0.36, -h * 0.6, s * 0.2);
-      g.fillCircle(-s * 0.32, -h * 0.36, s * 0.15);
+      g.fillCircle(-u * 0.85, -h * 0.6, R * 0.32);
+      g.fillCircle(-u * 0.78, -h * 0.36, R * 0.24);
       g.lineStyle(2, 0x5e1a12, 1);
-      g.strokeCircle(-s * 0.36, -h * 0.6, s * 0.3);
-      g.strokeCircle(-s * 0.32, -h * 0.36, s * 0.24);
+      g.strokeCircle(-u * 0.85, -h * 0.6, R * 0.48);
+      g.strokeCircle(-u * 0.78, -h * 0.36, R * 0.38);
       g.lineStyle(3, 0xf2b234, 1); // drumsticks poking up
-      g.lineBetween(-s * 0.4, -h * 0.8, -s * 0.52, -h * 1.02);
-      g.lineBetween(-s * 0.28, -h * 0.78, -s * 0.14, -h * 1.0);
+      g.lineBetween(-u * 0.9, -h * 0.8, -u * 1.1, -h * 1.02);
+      g.lineBetween(-u * 0.68, -h * 0.78, -u * 0.45, -h * 1.0);
       g.fillStyle(accent, 1);
-      g.fillCircle(-s * 0.52, -h * 1.02, s * 3.5);
-      g.fillCircle(-s * 0.14, -h * 1.0, s * 3.5);
+      g.fillCircle(-u * 1.1, -h * 1.02, R * 0.3);
+      g.fillCircle(-u * 0.45, -h * 1.0, R * 0.3);
       g.fillStyle(accent, 1); // small horns
-      g.fillTriangle(-s * 0.1, -h * 0.94, -s * 0.02, -h * 1.08, s * 0.08, -h * 0.94);
-      g.fillTriangle(s * 0.12, -h * 0.94, s * 0.2, -h * 1.06, s * 0.28, -h * 0.92);
+      g.fillTriangle(-u * 0.15, -h * 0.94, -u * 0.03, -h * 1.08, u * 0.12, -h * 0.94);
+      g.fillTriangle(u * 0.18, -h * 0.94, u * 0.3, -h * 1.06, u * 0.42, -h * 0.92);
       break;
     }
     case 'wings': { // garuda wings spread behind, layered feathers
       g.fillStyle(accent, 1);
-      g.fillTriangle(-s * 0.2, -h * 0.74, -s * 1.05, -h * 1.0, -s * 0.32, -h * 0.4);
+      g.fillTriangle(-u * 0.3, -h * 0.74, -u * 1.7, -h * 1.0, -u * 0.5, -h * 0.4);
       g.fillStyle(main, 1);
-      g.fillTriangle(-s * 0.2, -h * 0.68, -s * 0.9, -h * 0.82, -s * 0.3, -h * 0.36);
+      g.fillTriangle(-u * 0.3, -h * 0.68, -u * 1.45, -h * 0.82, -u * 0.45, -h * 0.36);
       g.fillStyle(second, 1);
-      g.fillTriangle(-s * 0.18, -h * 0.62, -s * 0.72, -h * 0.62, -s * 0.28, -h * 0.32);
+      g.fillTriangle(-u * 0.28, -h * 0.62, -u * 1.15, -h * 0.62, -u * 0.42, -h * 0.32);
       g.lineStyle(2, OUTLINE, 0.7); // feather separations
-      g.lineBetween(-s * 0.55, -h * 0.82, -s * 0.4, -h * 0.5);
-      g.lineBetween(-s * 0.72, -h * 0.78, -s * 0.5, -h * 0.44);
+      g.lineBetween(-u * 0.85, -h * 0.82, -u * 0.6, -h * 0.5);
+      g.lineBetween(-u * 1.1, -h * 0.78, -u * 0.75, -h * 0.44);
       break;
     }
     case 'jackal': { // long jackal ears
       g.fillStyle(0x1a1a22, 1);
-      g.fillTriangle(-s * 0.08, -h * 0.92, -s * 0.18, -h * 1.16, s * 0.02, -h * 0.94);
-      g.fillTriangle(s * 0.1, -h * 0.92, s * 0.22, -h * 1.14, s * 0.28, -h * 0.9);
+      g.fillTriangle(-u * 0.12, -h * 0.92, -u * 0.28, -h * 1.16, u * 0.03, -h * 0.94);
+      g.fillTriangle(u * 0.15, -h * 0.92, u * 0.34, -h * 1.14, u * 0.42, -h * 0.9);
       g.fillStyle(accent, 1);
-      g.fillTriangle(-s * 0.1, -h * 0.96, -s * 0.14, -h * 1.08, -s * 0.02, -h * 0.96);
+      g.fillTriangle(-u * 0.15, -h * 0.96, -u * 0.22, -h * 1.08, -u * 0.03, -h * 0.96);
       break;
     }
     case 'baal': { // bull-horn crown + lightning club slung on the back
       g.fillStyle(0xf2f2f2, 1);
-      g.fillTriangle(-s * 0.14, -h * 0.9, -s * 0.36, -h * 1.1, -s * 0.04, -h * 0.86);
-      g.fillTriangle(s * 0.14, -h * 0.9, s * 0.36, -h * 1.1, s * 0.04, -h * 0.86);
+      g.fillTriangle(-u * 0.22, -h * 0.9, -u * 0.55, -h * 1.1, -u * 0.06, -h * 0.86);
+      g.fillTriangle(u * 0.22, -h * 0.9, u * 0.55, -h * 1.1, u * 0.06, -h * 0.86);
       g.fillStyle(accent, 1);
-      g.fillCircle(0, -h * 0.98, s * 0.1);
+      g.fillCircle(0, -h * 0.98, R * 0.16);
       g.lineStyle(4, 0x6b4a22, 1);
-      g.lineBetween(-s * 0.44, -h * 0.3, -s * 0.2, -h * 0.92);
+      g.lineBetween(-u * 0.68, -h * 0.3, -u * 0.3, -h * 0.92);
       g.fillStyle(0xf2b234, 1);
-      g.fillCircle(-s * 0.2, -h * 0.92, s * 5);
+      g.fillCircle(-u * 0.3, -h * 0.92, R * 0.4);
       break;
     }
     case 'chammo': { // wide-brim hat + long prayer ribbons trailing
       g.fillStyle(second, 1);
-      g.fillEllipse(0, -h * 0.9, s * 0.78, s * 0.13);
+      g.fillEllipse(0, -h * 0.9, u * 1.25, R * 0.35);
       g.fillStyle(main, 1);
-      g.fillEllipse(0, -h * 0.94, s * 0.36, s * 0.17);
+      g.fillEllipse(0, -h * 0.94, u * 0.58, R * 0.45);
       g.lineStyle(3, accent, 1);
       const wave = Math.sin(pose.time * 0.12) * 6;
-      g.lineBetween(-s * 0.2, -h * 0.5, -s * 0.74, -h * 0.34 + wave);
-      g.lineBetween(-s * 0.2, -h * 0.42, -s * 0.68, -h * 0.24 - wave);
+      g.lineBetween(-u * 0.3, -h * 0.5, -u * 1.15, -h * 0.34 + wave);
+      g.lineBetween(-u * 0.3, -h * 0.42, -u * 1.05, -h * 0.24 - wave);
       g.fillStyle(accent, 1);
-      g.fillCircle(-s * 0.74, -h * 0.34 + wave, s * 3);
+      g.fillCircle(-u * 1.15, -h * 0.34 + wave, R * 0.25);
       break;
     }
     case 'kanaloa': { // octopus-beard tentacles + big shoulder shell
       g.lineStyle(4, 0x1f7a6d, 1);
       for (let k = 0; k < 3; k += 1) {
         const wob = Math.sin(pose.time * 0.08 + k) * 5;
-        g.lineBetween(s * (0.05 + k * 0.09), -h * 0.82, s * (0.1 + k * 0.09) + wob, -h * 0.58);
+        g.lineBetween(u * (0.08 + k * 0.14), -h * 0.82, u * (0.16 + k * 0.14) + wob, -h * 0.58);
       }
       g.fillStyle(0xf2e8d5, 1);
-      g.fillEllipse(-s * 0.36, -h * 0.68, s * 0.46, s * 0.36);
+      g.fillEllipse(-u * 0.55, -h * 0.68, u * 0.75, R * 0.9);
       g.lineStyle(2, 0xb07830, 1);
-      g.strokeEllipse(-s * 0.36, -h * 0.68, s * 0.46, s * 0.36);
-      g.lineBetween(-s * 0.5, -h * 0.68, -s * 0.22, -h * 0.68);
+      g.strokeEllipse(-u * 0.55, -h * 0.68, u * 0.75, R * 0.9);
+      g.lineBetween(-u * 0.78, -h * 0.68, -u * 0.32, -h * 0.68);
       break;
     }
     case 'xaman': { // merchant pack + star staff tip
       g.fillStyle(0x6b4a22, 1);
-      g.fillRoundedRect(-s * 0.64, -h * 0.72, s * 0.36, s * 0.52, 6);
+      g.fillRoundedRect(-u * 1.0, -h * 0.72, u * 0.55, R * 1.35, 6);
       g.fillStyle(second, 1);
-      g.fillRect(-s * 0.64, -h * 0.52, s * 0.36, s * 0.06);
+      g.fillRect(-u * 1.0, -h * 0.52, u * 0.55, R * 0.16);
       g.fillStyle(accent, 1);
-      g.fillCircle(-s * 0.46, -h * 0.74, s * 0.08);
+      g.fillCircle(-u * 0.72, -h * 0.74, R * 0.22);
       break;
     }
     case 'poseidon': { // flowing sea robe + trident glint on the back
       g.fillStyle(0x1f3a5e, 1);
-      g.fillTriangle(-s * 0.3, -h * 0.4, -s * 0.58, -h * 0.08, -s * 0.2, -h * 0.06);
+      g.fillTriangle(-u * 0.45, -h * 0.4, -u * 0.9, -h * 0.08, -u * 0.3, -h * 0.06);
       g.lineStyle(3, accent, 1);
-      g.lineBetween(-s * 0.42, -h * 0.3, -s * 0.3, -h * 0.94);
+      g.lineBetween(-u * 0.65, -h * 0.3, -u * 0.45, -h * 0.94);
       g.fillStyle(accent, 1);
-      g.fillTriangle(-s * 0.3, -h * 0.94, -s * 0.2, -h * 1.06, -s * 0.14, -h * 0.92);
+      g.fillTriangle(-u * 0.45, -h * 0.94, -u * 0.3, -h * 1.06, -u * 0.2, -h * 0.92);
       break;
     }
     case 'mamiwata': { // serpent coiled at the waist
       g.lineStyle(5, 0x2f7a4a, 1);
-      g.lineBetween(-s * 0.3, -h * 0.44, -s * 0.52, -h * 0.3);
-      g.lineBetween(-s * 0.52, -h * 0.3, -s * 0.3, -h * 0.16);
+      g.lineBetween(-u * 0.45, -h * 0.44, -u * 0.8, -h * 0.3);
+      g.lineBetween(-u * 0.8, -h * 0.3, -u * 0.45, -h * 0.16);
       g.fillStyle(0xffd94a, 1);
-      g.fillCircle(-s * 0.52, -h * 0.3, s * 0.05);
+      g.fillCircle(-u * 0.8, -h * 0.3, R * 0.18);
       g.fillStyle(0xffffff, 1);
-      g.fillCircle(-s * 0.52, -h * 0.3, s * 0.02);
+      g.fillCircle(-u * 0.8, -h * 0.3, R * 0.07);
       break;
     }
     default: break;
   }
 }
+
 
 // Face: one eye (front, looking toward the opponent), brow, mouth.
 // ko=true draws X eyes; closed=true draws shut eyes (downed / KO).
@@ -475,6 +478,27 @@ export function drawFighter(g, f, time) {
         break;
       default: break;
     }
+    if (atkPhase === 'windup') {
+      // TELEGRAPHING (Revisi 1, user 10:38 WIB): windup must READ as
+      // anticipation, distinct from idle, per kind — body pulled back /
+      // weapon raised / coiled low — so the opponent sees the attack coming
+      // before the active frames. Active already extends fully (armReach 1).
+      crouch = Math.min(crouch, 0.9);
+      armReach = 0.05;
+      switch (atkKind) {
+        case 'strike': case 'multihit': lean = -9; armLift = -s * 10; break;
+        case 'grab': lean = -7; armLift = s * 8; legF = s * 12; legB = -s * 12; break;
+        case 'projectile': case 'storm': case 'superStorm': lean = -6; armLift = -s * 30; castGlow = true; break;
+        case 'super': case 'superSlam': case 'superTeleport': lean = -8; crouch = 0.84; armLift = s * 12; break;
+        case 'charge': lean = -8; legF = s * 12; legB = -s * 12; break;
+        case 'vault': case 'dive': case 'somersault': lean = -4; crouch = 0.85; armLift = -s * 14; break;
+        case 'lift': lean = -6; crouch = 0.88; armLift = s * 10; break;
+        case 'trap': case 'shockwave': lean = -5; armLift = -s * 28; break;
+        case 'summon': case 'pull': lean = -6; armLift = -s * 30; castGlow = true; break;
+        case 'dash': case 'teleport': case 'feint': lean = -6; ghost = true; break;
+        default: lean = -6; break;
+      }
+    }
   }
 
   const hipY = -h * 0.52 * crouch + bob;
@@ -546,6 +570,16 @@ export function drawFighter(g, f, time) {
 
   silhouetteExtras(g, def, s, h, { time });
 
+  // Windup telegraph cue: anticipation lines fanning behind the fighter +
+  // a dust puff at the feet, so startup reads against idle at a glance.
+  if (atkPhase === 'windup') {
+    g.lineStyle(3, accentC, 0.65);
+    g.lineBetween(-s * 18, shoulderY + s * 6, -s * 30, shoulderY - s * 14);
+    g.lineBetween(-s * 18, shoulderY + s * 14, -s * 32, shoulderY + s * 2);
+    g.fillStyle(0x8a8f96, 0.3);
+    g.fillCircle(-s * 10, -s * 3, s * 5);
+  }
+
   // ---- legs (two-segment, walk cycle / tuck / lunge) ----
   const hipX = lean * 0.35;
   legSeg(g, hipX - s * 3, hipY, hipX - s * 6 + legB * 0.5, hipY * 0.55 - liftB * 0.4, legB - s * 2, -liftB, s * 9 * limbW, secondD, 0x1a1a22);
@@ -565,6 +599,13 @@ export function drawFighter(g, f, time) {
   g.fillRoundedRect(torsoX, torsoY, chestW * 0.34, torsoH, { tl: 8, tr: 0, bl: 8, br: 0 });
   g.fillStyle(mainL, 0.85); // lit front edge
   g.fillRoundedRect(torsoX + chestW * 0.72, torsoY + s * 2, chestW * 0.16, torsoH - s * 4, 4);
+  // Very dark mains (Anubis black) vanish on the night stage: give them a
+  // thin accent rim on the front edge so the silhouette stays readable.
+  const mainLum = ((main >> 16) & 0xff) + ((main >> 8) & 0xff) + (main & 0xff);
+  if (mainLum < 110) {
+    g.lineStyle(2, accentC, 0.95);
+    g.lineBetween(torsoX + chestW - 2, torsoY + s * 4, torsoX + chestW - 2, torsoY + torsoH - s * 4);
+  }
   // Pecs / muscle line.
   g.lineStyle(2, mainD, 0.9);
   g.lineBetween(torsoX + chestW * 0.36, torsoY + torsoH * 0.42, torsoX + chestW * 0.62, torsoY + torsoH * 0.42);
@@ -663,7 +704,6 @@ export function drawFighter(g, f, time) {
     g.fillTriangle(hx0 + s * 8, headY - s * 2, hx0 + s * 26, headY + s * 2, hx0 + s * 8, headY + s * 9);
     g.fillStyle(accentC, 1);
     g.fillCircle(hx0 + s * 24, headY + s * 2, s * 2.5);
-    drawFace(g, hx0, headY, s, skinC, false, false, lean);
     g.fillStyle(accentC, 1);
     g.fillRect(hx0 - s * 10, headY + s * 10, s * 20, s * 3.5);
   } else if (def.silhouette === 'wings') { // gold crown + iron jaw guard
@@ -729,11 +769,11 @@ export function drawFighter(g, f, time) {
   } else if (def.silhouette === 'hammer') {
     limb(g, wx, wy + s * 12, wx + s * 16, wy - s * 28, s * 5, 0x6b4a22);
     g.fillStyle(OUTLINE, 1);
-    g.fillRect(wx + s * 1, wy - s * 42, s * 30, s * 18);
+    g.fillRect(wx + s * 2, wy - s * 40, s * 26, s * 16);
     g.fillStyle(0x8a8f96, 1);
-    g.fillRect(wx + s * 3, wy - s * 40, s * 26, s * 14);
+    g.fillRect(wx + s * 4, wy - s * 38, s * 22, s * 12);
     g.fillStyle(accentC, 1);
-    g.fillRect(wx + s * 3, wy - s * 40, s * 26, s * 4);
+    g.fillRect(wx + s * 4, wy - s * 38, s * 22, s * 4);
   } else if (def.silhouette === 'spear') {
     limb(g, wx - s * 18, wy + s * 32, wx + s * 38, wy - s * 36, s * 5, 0x6b4a22);
     g.fillStyle(accentC, 1);
