@@ -19,18 +19,18 @@ export class TitleScene extends Phaser.Scene {
       fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#f2f2f2',
     }).setOrigin(0.5).setStroke('#1c1430', 5);
 
-    // The roster, as portraits in a row.
-    const shown = FIGHTERS.slice(0, 10);
+    // The roster, as portraits in a row (12 playable gods).
+    const shown = FIGHTERS.slice(0, 12);
     shown.forEach((f, i) => {
       const x = 480 - (shown.length * 62) / 2 + i * 62 + 6;
       const pg = this.add.graphics();
       drawPortrait(pg, f, 52);
       pg.setPosition(x, 210);
-      this.add.text(x + 26, 270, f.name.split(' ')[0], {
+      this.add.text(x + 26, 270, f.name.length > 10 ? f.name.split(' ')[0] : f.name, {
         fontFamily: 'system-ui, sans-serif', fontSize: '11px', color: '#ffffff',
       }).setOrigin(0.5);
     });
-    this.add.text(480, 296, `${FIGHTERS.length} GODS · BEST OF 3 ROUNDS · 60 SECONDS`, {
+    this.add.text(480, 296, `12 GODS PLAYABLE · 27 IN THE PANTHEON · BEST OF 3 ROUNDS · 60 SECONDS`, {
       fontFamily: 'system-ui, sans-serif', fontSize: '15px', color: '#ffe9a8',
     }).setOrigin(0.5);
 

@@ -45,10 +45,15 @@ export function stageShot(name, match) {
     }
     return match;
   }
-  // 'fight': a lively mid-round frame.
+  // 'fight': a lively mid-round frame. After the real run, place the gods
+  // centre-stage facing each other so the frame reads at a glance.
   runScripted(match, 420);
   match.fighters[0].meter = Math.max(match.fighters[0].meter, 62);
   match.fighters[1].meter = Math.max(match.fighters[1].meter, 38);
   match.fighters[1].hp = Math.min(match.fighters[1].hp, Math.floor(match.fighters[1].maxHp * 0.72));
+  for (const [f, x, facing] of [[match.fighters[0], 400, 1], [match.fighters[1], 560, -1]]) {
+    f.x = x; f.facing = facing; f.y = 470; f.vx = 0; f.vy = 0;
+    f.onGround = true; f.state = 'idle'; f.stateT = 0; f.attack = null; f.countering = false;
+  }
   return match;
 }

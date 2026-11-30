@@ -145,6 +145,19 @@ function silhouetteExtras(g, def, s, pose) {
       g.fillCircle(-s * 0.45, -h * 0.74, s * 0.08);
       break;
     }
+    case 'poseidon': { // flowing sea robe + trident glint on the back
+      g.fillStyle(0x1f3a5e, 1);
+      g.fillTriangle(-s * 0.3, -h * 0.4, -s * 0.55, -h * 0.1, -s * 0.2, -h * 0.08);
+      break;
+    }
+    case 'mamiwata': { // serpent coiled at the waist
+      g.lineStyle(4, 0x2f7a4a, 1);
+      g.lineBetween(-s * 0.3, -h * 0.44, -s * 0.5, -h * 0.3);
+      g.lineBetween(-s * 0.5, -h * 0.3, -s * 0.3, -h * 0.18);
+      g.fillStyle(0xffd94a, 1);
+      g.fillCircle(-s * 0.5, -h * 0.3, s * 0.05);
+      break;
+    }
     default: break;
   }
 }
@@ -211,6 +224,12 @@ export function drawFighter(g, f, time) {
   } else if (def.silhouette === 'hammer') {
     g.fillStyle(accent, 1); // red beard
     g.fillTriangle(lean * 0.8 - s * 6, headY + s * 4, lean * 0.8 + s * 10, headY + s * 4, lean * 0.8 + s * 2, headY + s * 20);
+  } else if (def.silhouette === 'poseidon') {
+    g.fillStyle(0xf2f2f2, 1); // sea beard
+    g.fillTriangle(lean * 0.8 - s * 8, headY + s * 2, lean * 0.8 + s * 12, headY + s * 2, lean * 0.8 + s * 2, headY + s * 22);
+  } else if (def.silhouette === 'mamiwata') {
+    g.fillStyle(0x2f7a4a, 1); // serpent hair
+    g.fillTriangle(lean * 0.8 - s * 10, headY - s * 6, lean * 0.8 - s * 2, headY - s * 18, lean * 0.8 + s * 4, headY - s * 4);
   } else if (def.silhouette === 'xaman') {
     g.fillStyle(second, 1); // jade mask
     g.fillRoundedRect(lean * 0.8 - s * 8, headY - s * 10, s * 22, s * 14, 4);
@@ -275,6 +294,21 @@ export function drawFighter(g, f, time) {
   } else if (def.silhouette === 'kanaloa') {
     g.lineStyle(4, 0x1f7a6d, 1);
     g.lineBetween(hx, hy, hx + s * 30, hy + s * 6);
+  } else if (def.silhouette === 'poseidon') {
+    // Trident: long shaft, three prongs.
+    g.lineBetween(hx - s * 10, hy + s * 28, hx + s * 20, hy - s * 30);
+    g.fillStyle(accent, 1);
+    g.fillTriangle(hx + s * 20, hy - s * 30, hx + s * 32, hy - s * 18, hx + s * 26, hy - s * 12);
+    g.fillTriangle(hx + s * 14, hy - s * 34, hx + s * 24, hy - s * 24, hx + s * 18, hy - s * 18);
+    g.fillTriangle(hx + s * 26, hy - s * 26, hx + s * 38, hy - s * 16, hx + s * 32, hy - s * 10);
+  } else if (def.silhouette === 'mamiwata') {
+    // Round mirror in the front hand, serpent-green rim.
+    g.fillStyle(0xd8e8f2, 1);
+    g.fillCircle(hx + s * 14, hy - s * 6, s * 13);
+    g.lineStyle(3, 0x2f7a4a, 1);
+    g.strokeCircle(hx + s * 14, hy - s * 6, s * 13);
+    g.fillStyle(0xffffff, 0.9);
+    g.fillCircle(hx + s * 10, hy - s * 10, s * 4);
   }
   // Block: shield wall in front.
   if (f.state === 'block' || f.blocking) {
@@ -313,7 +347,22 @@ export function drawPortrait(g, def, size) {
   if (def.silhouette === 'kanaloa') { g.fillStyle(0x1f7a6d, 1); g.fillRect(size * 0.4, size * 0.5, size * 0.06, size * 0.2); g.fillRect(size * 0.54, size * 0.5, size * 0.06, size * 0.2); }
   if (def.silhouette === 'xaman') { g.fillStyle(def.colors.second, 1); g.fillRoundedRect(size * 0.32, size * 0.26, size * 0.36, size * 0.2, 4); }
   if (def.silhouette === 'jackal') { g.fillTriangle(size * 0.34, size * 0.2, size * 0.3, size * 0.0, size * 0.44, size * 0.18); g.fillTriangle(size * 0.66, size * 0.2, size * 0.7, size * 0.0, size * 0.56, size * 0.18); }
+  if (def.silhouette === 'poseidon') { g.fillStyle(0xf2f2f2, 1); g.fillTriangle(size * 0.38, size * 0.5, size * 0.62, size * 0.5, size * 0.5, size * 0.66); g.fillStyle(def.colors.accent, 1); g.fillRect(size * 0.48, size * 0.1, size * 0.04, size * 0.4); }
+  if (def.silhouette === 'mamiwata') { g.fillStyle(0xd8e8f2, 1); g.fillCircle(size * 0.5, size * 0.34, size * 0.13); g.lineStyle(2, 0x2f7a4a, 1); g.strokeCircle(size * 0.5, size * 0.34, size * 0.13); }
   void s;
+}
+
+// Grey locked-slot portrait: a silhouette bust + a padlock, no colour, no face.
+export function drawLockedPortrait(g, size) {
+  g.fillStyle(0x2a2a34, 1);
+  g.fillRoundedRect(0, 0, size, size, 6);
+  g.fillStyle(0x555a6a, 1);
+  g.fillCircle(size * 0.5, size * 0.38, size * 0.2);
+  g.fillRoundedRect(size * 0.24, size * 0.6, size * 0.52, size * 0.34, 5);
+  g.fillStyle(0x8b93a3, 1);
+  g.fillRect(size * 0.42, size * 0.66, size * 0.16, size * 0.14);
+  g.lineStyle(2, 0x8b93a3, 1);
+  g.strokeEllipse(size * 0.5, size * 0.66, size * 0.16, size * 0.12);
 }
 
 export function drawProjectileFx(g, p, time) {

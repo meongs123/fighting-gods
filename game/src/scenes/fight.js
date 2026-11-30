@@ -89,11 +89,22 @@ export class FightScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-M', () => { if (this.game.audio) this.game.audio.toggleMute(); });
 
     // Screenshot staging: run the real rules forward, then freeze the frame.
+    // Staging consumes the match's events (stepMatch filters them each step),
+    // so a KO ending needs its splash set here, not from the event queue.
     if (this.shot) {
       stageShot(this.shot, this.match);
-      if (this.shot === 'fight') this.stagedSpark = { x: 520, y: 340 };
+      if (this.shot === 'fight') this.stagedSpark = { x: 500, y: 380 };
       this.frozen = true;
       this.drainEvents();
+      if (this.shot === 'ko') {
+        if (this.match.phase === 'matchEnd' && this.match.matchWinner >= 0) {
+          const w = this.match.fighters[this.match.matchWinner];
+          this.announceText.setText('WINNER');
+          this.subText.setText(`${w.def.name} — ${w.def.title}\nR rematch · T select · Esc title`);
+        } else {
+          this.announceText.setText('K.O.!');
+        }
+      }
     }
     this.nameText[0].setText(this.match.fighters[0].def.name);
     this.nameText[1].setText(this.match.fighters[1].def.name);

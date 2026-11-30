@@ -1,16 +1,19 @@
 // FIGHTING GODS — character select. P1 moves with A/D/W/S and confirms with
 // F; P2 moves with the arrows and confirms with K. Clicking a portrait picks
-// for the next unconfirmed player. The grid is built from FIGHTERS, so the
-// roster can grow without touching this scene.
-import { drawPortrait } from '../art.js';
-import { FIGHTERS, fighterById } from '../fighters.js';
+// for the next unconfirmed player. The grid is built from FIGHTERS (12
+// playable); below it, LOCKED_FIGHTERS (15 water deities) show as grey
+// COMING SOON slots — visible, named, unselectable, never hidden.
+import { drawPortrait, drawLockedPortrait } from '../art.js';
+import { FIGHTERS, LOCKED_FIGHTERS } from '../fighters.js';
 
-const COLS = 5;
+const COLS = 6;
+const LOCK_COLS = 5;
 
 export class SelectScene extends Phaser.Scene {
   constructor() { super('select'); }
 
   create() {
+    this.add.rectangle(0, 0, 960, 540, 0x14101f).setOrigin(0);
     this.p1 = 0;
     this.p2 = 1;
     this.p1Locked = false;
@@ -18,17 +21,15 @@ export class SelectScene extends Phaser.Scene {
     this.mode = '2p';
     this.cells = [];
 
-    this.add.text(480, 26, 'CHOOSE YOUR GOD', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '34px', fontStyle: '900', color: '#ffd94a',
+    this.add.text(480, 22, 'CHOOSE YOUR GOD', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '30px', fontStyle: '900', color: '#ffd94a',
     }).setOrigin(0.5).setStroke('#1c1430', 8);
 
-    const rows = Math.ceil(FIGHTERS.length / COLS);
+    // Playable grid: 12 fighters, 6 columns x 2 rows.
     const cellW = 150;
-    const cellH = Math.min(118, Math.floor((540 - 210) / rows));
-    const gridW = COLS * cellW;
-    const x0 = 480 - gridW / 2;
-    const y0 = 62;
-
+    const cellH = 96;
+    const x0 = 480 - (COLS * cellW) / 2;
+    const y0 = 46;
     FIGHTERS.forEach((f, i) => {
       const col = i % COLS;
       const row = Math.floor(i / COLS);
@@ -36,44 +37,75 @@ export class SelectScene extends Phaser.Scene {
       const y = y0 + row * cellH;
       const zone = this.add.zone(x + cellW / 2, y + cellH / 2, cellW - 8, cellH - 8).setInteractive();
       const pg = this.add.graphics();
-      const pw = Math.min(56, cellH - 46);
-      drawPortrait(pg, f, pw);
-      pg.setPosition(x + (cellW - pw) / 2, y + 6);
-      const label = this.add.text(x + cellW / 2, y + cellH - 24, f.name, {
-        fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#ffffff',
-      }).setOrigin(0.5);
+      drawPortrait(pg, f, 44);
+      pg.setPosition(x + (cellW - 44) / 2, y + 4);
+      const label = this.add.text(x + cellW / 2, y + 54, f.name, {
+        fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: '700', color: '#ffffff',
+      }).setOrigin(0.5, 0);
+      const sub = this.add.text(x + cellW / 2, y + 70, f.archetype, {
+        fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#b8bdd0',
+        align: 'center', wordWrap: { width: cellW - 10 },
+      }).setOrigin(0.5, 0);
       const frame = this.add.graphics();
       zone.on('pointerdown', () => this.clickPick(i));
       this.cells.push({ f, i, x, y, cellW, cellH, frame, label });
     });
 
-    this.infoText = this.add.text(480, y0 + rows * cellH + 8, '', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '15px', color: '#ffffff', align: 'center',
-    }).setOrigin(0.5);
+    // Pick info: one compact line per player.
+    this.infoText = this.add.text(480, 248, '', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffffff', align: 'center',
+    }).setOrigin(0.5, 0);
 
-    const modeY = y0 + rows * cellH + 52;
-    this.modeText = this.add.text(480, modeY, '', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '17px', fontStyle: '700', color: '#7fd4ff',
+    // Locked water faction: 15 grey slots, 5 columns x 3 rows.
+    this.add.text(30, 286, 'WATER FACTION — COMING SOON', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#7fb8d8',
+    }).setOrigin(0, 0.5);
+    this.lockedNote = this.add.text(930, 286, '', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
+    }).setOrigin(1, 0.5);
+    const lockW = 150;
+    const lockH = 56;
+    const lx0 = 480 - (LOCK_COLS * lockW) / 2;
+    const ly0 = 300;
+    LOCKED_FIGHTERS.forEach((f, i) => {
+      const col = i % LOCK_COLS;
+      const row = Math.floor(i / LOCK_COLS);
+      const x = lx0 + col * lockW;
+      const y = ly0 + row * lockH;
+      const pg = this.add.graphics();
+      drawLockedPortrait(pg, 40);
+      pg.setPosition(x + 10, y + 8);
+      const label = this.add.text(x + 58, y + 18, f.name, {
+        fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontStyle: '700', color: '#8b93a3',
+      }).setOrigin(0, 0.5);
+      const sub = this.add.text(x + 58, y + 36, `${f.archetype} · LOCKED`, {
+        fontFamily: 'system-ui, sans-serif', fontSize: '9px', color: '#666c7d',
+      }).setOrigin(0, 0.5);
+      const zone = this.add.zone(x + lockW / 2, y + lockH / 2, lockW - 8, lockH - 8).setInteractive();
+      zone.on('pointerdown', () => {
+        this.lockedNote.setText(`${f.name} — COMING SOON, WATER FACTION`);
+      });
+      void label; void sub;
+    });
+
+    // Bottom line: controls + mode + start state.
+    this.add.text(480, 486, 'P1: A/D choose · F lock in      P2: ←/→ choose · K lock in      Click a portrait to pick', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
     }).setOrigin(0.5);
-    const b2p = this.add.text(360, modeY + 30, '[ 1 · 2 PLAYERS ]', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#ffd94a',
+    this.modeText = this.add.text(480, 508, '', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#7fd4ff',
+    }).setOrigin(0.5);
+    const b2p = this.add.text(330, 530, '[ 1 · 2 PLAYERS ]', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffd94a',
     }).setOrigin(0.5).setInteractive();
-    const bcpu = this.add.text(600, modeY + 30, '[ 2 · VS CPU ]', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#ffd94a',
+    const bcpu = this.add.text(630, 530, '[ 2 · VS CPU ]', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffd94a',
     }).setOrigin(0.5).setInteractive();
-    b2p.on('pointerdown', () => { this.mode = '2p'; });
-    bcpu.on('pointerdown', () => { this.mode = 'cpu'; });
-    this.input.keyboard.on('keydown-ONE', () => { this.mode = '2p'; });
-    this.input.keyboard.on('keydown-TWO', () => { this.mode = 'cpu'; });
+    b2p.on('pointerdown', () => { this.mode = '2p'; this.refresh(); });
+    bcpu.on('pointerdown', () => { this.mode = 'cpu'; this.refresh(); });
+    this.input.keyboard.on('keydown-ONE', () => { this.mode = '2p'; this.refresh(); });
+    this.input.keyboard.on('keydown-TWO', () => { this.mode = 'cpu'; this.refresh(); });
 
-    this.startText = this.add.text(480, modeY + 62, '', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '18px', fontStyle: '700', color: '#7dff8a',
-    }).setOrigin(0.5);
-    this.add.text(480, 528, 'P1: A/D choose · F lock in      P2: ←/→ choose · K lock in      Click also works', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#b8bdd0',
-    }).setOrigin(0.5);
-
-    this.keys = this.input.keyboard.addKeys('A,D,W,S,F,LEFT,RIGHT,UP,DOWN,K');
     this.input.keyboard.on('keydown', (e) => this.onKey(e));
     this.refresh();
   }
@@ -125,19 +157,13 @@ export class SelectScene extends Phaser.Scene {
       }
       c.label.setColor(isP1 || isP2 ? '#ffd94a' : '#ffffff');
     }
-    const specials = (f) => f.specials.map((s) => s.name).join(' · ');
-    this.infoText.setText(
-      `P1 ${this.p1Locked ? '✓' : '›'} ${f1.name} — ${f1.archetype}\n${specials(f1)} · SUPER: ${f1.super.name}\n` +
-      `P2 ${this.p2Locked ? '✓' : '›'} ${f2.name} — ${f2.archetype}\n${specials(f2)} · SUPER: ${f2.super.name}`,
+    if (this.p1Locked && this.p2Locked && this.p1 === this.p2) this.p2Locked = false;
+    const line = (tag, locked, f) =>
+      `${tag} ${locked ? '✓' : '›'} ${f.name} — ${f.archetype} · ${f.specials.map((s) => s.name).join(' · ')} · SUPER: ${f.super.name}`;
+    this.infoText.setText(`${line('P1', this.p1Locked, f1)}\n${line('P2', this.p2Locked, f2)}`);
+    const ready = this.p1Locked && this.p2Locked && this.p1 !== this.p2;
+    this.modeText.setText(
+      `${this.mode === '2p' ? 'MODE: 2 PLAYERS' : 'MODE: VS CPU — PRACTICE'}${ready ? '   ·   FIGHT!' : '   ·   Lock in both gods to fight'}`,
     );
-    this.modeText.setText(this.mode === '2p' ? 'MODE: 2 PLAYERS (press 2 for VS CPU)' : 'MODE: VS CPU — PRACTICE (press 1 for 2 PLAYERS)');
-    this.startText.setText(
-      this.p1Locked && this.p2Locked
-        ? (this.p1 === this.p2 ? 'PICK DIFFERENT GODS!' : 'FIGHT!')
-        : 'Lock in both gods to fight',
-    );
-    if (this.p1Locked && this.p2Locked && this.p1 === this.p2) {
-      this.p2Locked = false;
-    }
   }
 }

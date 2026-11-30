@@ -155,6 +155,55 @@ export const FIGHTERS = [
     ],
     super: move('Merchant of the Night Sky', 14, 18, 30, 240, 999, 'superStorm', { telegraph: 14, wide: true, hitstun: 30, blockstun: 20 }),
   },
+  {
+    id: 'poseidon', name: 'POSEIDON', title: 'Lord of the Sea', myth: 'Greece',
+    archetype: 'Bruiser (trident)', hp: 1150, speed: 3.0, jump: -13.5,
+    height: 146, width: 66, colors: { main: 0x0f6b7a, second: 0x1f3a5e, accent: 0xffd94a, skin: 0xd9a066 },
+    silhouette: 'poseidon', blurb: 'The sea itself answers when he lifts his trident.',
+    light: move('Trident Swing', 12, 3, 18, 70, 84, 'strike'),
+    heavy: move('Coral Headbutt', 9, 3, 14, 55, 56, 'strike'),
+    specials: [
+      move('Trident Sweep', 13, 4, 18, 80, 110, 'strike', { hitstun: 18, blockstun: 12 }),
+      move('Earthquake Stomp', 15, 4, 20, 70, 130, 'shockwave', { hitstun: 18, blockstun: 12 }),
+      move('Sea Horse Charge', 16, 6, 20, 85, 120, 'charge', { knockdown: true, hitstun: 18, blockstun: 12 }),
+    ],
+    super: move('Wrath of the Sea', 16, 10, 32, 260, 999, 'superSlam', { knockdown: true, hitstun: 30, blockstun: 20 }),
+  },
+  {
+    id: 'mamiwata', name: 'MAMI WATA', title: 'Serpent Queen of the Mirror', myth: 'West Africa',
+    archetype: 'Mix-up / Trickster', hp: 950, speed: 3.9, jump: -14.5,
+    height: 130, width: 48, colors: { main: 0xc22430, second: 0xf2f2f2, accent: 0x7fd4ff, skin: 0x8a5a3a },
+    silhouette: 'mamiwata', blurb: 'The mirror shows you winning — until the serpent decides otherwise.',
+    light: move('Serpent Claw', 5, 2, 6, 35, 54, 'strike', { hitstun: 8, blockstun: 6 }),
+    heavy: move('Mirror Swing', 9, 3, 11, 50, 80, 'strike'),
+    specials: [
+      move('Mirror Step', 5, 4, 9, 0, 0, 'teleport', {}),
+      move('Serpent Strike', 12, 3, 14, 65, 100, 'strike', { hitstun: 18, blockstun: 12 }),
+      move('Charming Feint', 9, 4, 12, 60, 84, 'feint', { hitstun: 18, blockstun: 12 }),
+    ],
+    super: move('Embrace of the Serpent Queen', 14, 6, 30, 250, 999, 'superTeleport', { hitstun: 30, blockstun: 20 }),
+  },
+];
+
+// LOCKED / COMING-SOON slots (design.md §2B): the other 15 water deities.
+// They have no moveset, no art branch and no balance today — they appear on
+// the select screen as grey silhouettes so no requested name disappears.
+export const LOCKED_FIGHTERS = [
+  { id: 'anuket', name: 'ANUKET', title: 'Lady of the Cataract', myth: 'Egypt', archetype: 'Rushdown' },
+  { id: 'chalchiuhtlicue', name: 'CHALCHIUHTLICUE', title: 'Jade Skirt', myth: 'Aztec', archetype: 'Grappler' },
+  { id: 'enki', name: 'ENKI', title: 'Lord of the Abzu', myth: 'Sumerian', archetype: 'Zoner' },
+  { id: 'gangga', name: 'GANGGA', title: 'Purifying Flow', myth: 'Hindu', archetype: 'Hit-and-run' },
+  { id: 'mazu', name: 'MAZU', title: 'Guardian of Sailors', myth: 'China', archetype: 'Balanced' },
+  { id: 'neptunus', name: 'NEPTUNUS', title: 'Roman Tide Wall', myth: 'Roman', archetype: 'Turtle' },
+  { id: 'njord', name: 'NJORD', title: 'Lord of Wind and Tide', myth: 'Norse', archetype: 'Stance-switcher' },
+  { id: 'oceanus', name: 'OCEANUS', title: 'Encircling Ocean', myth: 'Titan', archetype: 'Turtle' },
+  { id: 'ran', name: 'RAN', title: 'Queen of the Drowned', myth: 'Norse', archetype: 'Rushdown' },
+  { id: 'suijin', name: 'SUIJIN', title: 'Lord of Rain and Koi', myth: 'Japan', archetype: 'Zoner' },
+  { id: 'tefnut', name: 'TEFNUT', title: 'Lady of Moisture', myth: 'Egypt', archetype: 'Trapper' },
+  { id: 'tiamat', name: 'TIAMAT', title: 'Mother of Chaos', myth: 'Mesopotamian', archetype: 'Grappler' },
+  { id: 'tlaloc', name: 'TLALOC', title: 'Rain God', myth: 'Aztec', archetype: 'Bruiser' },
+  { id: 'varuna', name: 'VARUNA', title: 'Judge of the Waters', myth: 'Hindu', archetype: 'Balanced' },
+  { id: 'yemoja', name: 'YEMOJA', title: 'Mother of Waves', myth: 'Yoruba', archetype: 'Summoner' },
 ];
 
 export function fighterById(id) {

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, stepMatch, rematch, cpuInput } from '../game/src/rules/fight.js';
-import { FIGHTERS, ARENA, METER_MAX } from '../game/src/fighters.js';
+import { FIGHTERS, ARENA, METER_MAX, LOCKED_FIGHTERS } from '../game/src/fighters.js';
 
 const IDLE = {};
 const FIGHT_FRAMES = 80;
@@ -24,8 +24,8 @@ function closeUp(m, gap = 60) {
   m.fighters[1].facing = -1;
 }
 
-test('roster: 10 fighters, HP and super damage inside the balance caps', () => {
-  assert.equal(FIGHTERS.length, 10);
+test('roster: 12 fighters playable, HP and super damage inside the balance caps', () => {
+  assert.equal(FIGHTERS.length, 12);
   for (const f of FIGHTERS) {
     assert.ok(f.hp >= 900 && f.hp <= 1150, `${f.id} hp ${f.hp}`);
     assert.ok(f.super.dmg <= 260, `${f.id} super ${f.super.dmg}`);
@@ -254,6 +254,35 @@ test('Chammo Wayfarer Dash passes through the opponent with invulnerability', ()
   assert.ok(m.fighters[0].invuln > 0 || m.fighters[0].state === 'attack');
   stepN(m, [IDLE, IDLE], 20);
   assert.ok(m.fighters[0].x > m.fighters[1].x, 'dashed through to the other side');
+});
+
+test('locked water faction: 15 slots, names unique and never overlapping playable ids', () => {
+  assert.equal(LOCKED_FIGHTERS.length, 15);
+  const lockedIds = new Set(LOCKED_FIGHTERS.map((f) => f.id));
+  assert.equal(lockedIds.size, 15);
+  const playableIds = new Set(FIGHTERS.map((f) => f.id));
+  for (const id of lockedIds) assert.ok(!playableIds.has(id), `${id} is both playable and locked`);
+  const names = new Set([...FIGHTERS, ...LOCKED_FIGHTERS].map((f) => f.name));
+  assert.equal(names.size, 27, 'all 27 names appear exactly once');
+});
+
+test('Poseidon Sea Horse Charge knocks down at range', () => {
+  const m = createMatch('poseidon', 'thor');
+  toFight(m);
+  closeUp(m, 110);
+  stepN(m, [{ special: true, down: true }, IDLE], 1); // down+special = charge (special 3)
+  stepN(m, [IDLE, IDLE], 40);
+  assert.ok(m.fighters[1].hp < m.fighters[1].maxHp, 'charge hit');
+});
+
+test('Mami Wata Mirror Step teleports behind the opponent', () => {
+  const m = createMatch('mamiwata', 'thor');
+  toFight(m);
+  closeUp(m, 80);
+  const xBefore = m.fighters[0].x;
+  stepN(m, [{ special: true }, IDLE], 1); // neutral special = Mirror Step
+  stepN(m, [IDLE, IDLE], 20);
+  assert.ok(m.fighters[0].x > m.fighters[1].x, `teleported behind: ${xBefore} -> ${m.fighters[0].x}`);
 });
 
 test('CPU brain returns a legal input object and approaches from range', () => {

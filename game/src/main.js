@@ -20,7 +20,9 @@ const config = {
   pixelArt: true,
   backgroundColor: '#1c1430',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [TitleScene, SelectScene, FightScene],
+  // Screenshot staging starts straight in the target scene: the title scene
+  // must not exist on those pages, or its text renders under the staged frame.
+  scene: shot === 'fight' || shot === 'ko' ? [FightScene] : shot === 'select' ? [SelectScene] : [TitleScene, SelectScene, FightScene],
 };
 
 const game = new Phaser.Game(config);
@@ -29,6 +31,4 @@ window.game = game;
 
 if (shot === 'fight' || shot === 'ko') {
   game.scene.start('fight', { p1Id: 'wukong', p2Id: 'thor', mode: '2p', shot });
-} else if (shot === 'select') {
-  game.scene.start('select');
 }
