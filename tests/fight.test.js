@@ -2,9 +2,9 @@
 // Run: ~/workspace/makefun/node22/bin/node --test tests/fight.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatch, stepMatch, rematch, cpuInput } from '../game/src/rules/fight.js';
+import { createMatch, stepMatch, rematch, cpuInput, INPUT_BUFFER_FRAMES } from '../game/src/rules/fight.js';
 import { FIGHTERS, ARENA, METER_MAX, LOCKED_FIGHTERS } from '../game/src/fighters.js';
-import { createInputTracker, P1_KEYS, P2_KEYS } from '../game/src/input.js';
+import { createInputTracker, P1_KEYS, P2_KEYS, CHORD_WINDOW_FRAMES, CONTROL_CODES } from '../game/src/input.js';
 
 const IDLE = {};
 const FIGHT_FRAMES = 80;
@@ -489,4 +489,447 @@ test('keyboard tracker: P2 arrows are arena-absolute, super chord needs hold+tap
   input = tracker.read(P1_KEYS, 1);
   assert.equal(input.super, false);
   assert.equal(input.heavy, true);
+});
+
+// --- KOF FEEL (rev 1+2): input buffer, cancels, chord buffer, alt-super ---
+
+// Fake keyboard scene for tracker tests: records handlers + addCapture,
+// and counts preventDefault calls per code.
+function makeFakeScene() {
+  const handlers = {};
+  const captured = [];
+  const prevented = [];
+  const fakeScene = {
+    input: {
+      keyboard: {
+        on: (ev, fn) => { handlers[ev] = fn; },
+        addCapture: (list) => { captured.push(list); },
+      },
+    },
+  };
+  return {
+    handlers, captured, prevented, fakeScene,
+    key(code) { return { code, preventDefault: () => { prevented.push(code); } }; },
+  };
+}
+
+test('buffer: light pressed during hitstun fires on the recovery frame', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  // Force a short hitstun, then press light inside it.
+  const p1 = m.fighters[0];
+  p1.state = 'hitstun'; p1.stateT = 0; p1.stun = 4;
+  stepN(m, [{ light: true }, IDLE], 1);
+  assert.equal(p1.state, 'hitstun', 'still stunned right after the press');
+  stepN(m, [IDLE, IDLE], 3);
+  assert.equal(p1.state, 'attack', 'buffered light fired on the recovery frame');
+  assert.equal(p1.attack?.name, 'Quick Jab');
+});
+
+test('buffer: expires after 5 frames without a valid window', () => {
+  assert.equal(INPUT_BUFFER_FRAMES, 5);
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  const p1 = m.fighters[0];
+  p1.state = 'hitstun'; p1.stateT = 0; p1.stun = 10;
+  stepN(m, [{ light: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 9);
+  assert.equal(p1.state, 'idle', 'recovered with no attack queued');
+  assert.equal(p1.attack, null, 'the expired buffer never fired');
+  assert.equal(p1.buffer, null);
+});
+
+test('buffer: special pressed late in recovery fires when the first move ends', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  m.fighters[1].x = 800; // whiff: no hit, so no cancel — pure buffer
+  stepN(m, [{ light: true }, IDLE], 1); // Quick Jab: 4/2/6, total 12
+  stepN(m, [IDLE, IDLE], 9); // attackT 9: second half of recovery
+  stepN(m, [{ special: true }, IDLE], 1); // attackT 10: outside the cancel window
+  assert.equal(m.fighters[0].attack?.name, 'Quick Jab', 'no cancel this late');
+  stepN(m, [IDLE, IDLE], 2); // attackT 12: the jab ends, buffer fires
+  assert.equal(m.fighters[0].attack?.name, 'Cloud Somersault', 'buffered special fired on the recovery frame');
+});
+
+test('cancel: normal -> special inside the window, rejected outside it (whiff)', () => {
+  // Inside: Quick Jab window is attackT [4, 9) — active + first half recovery.
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  m.fighters[1].x = 800; // whiff
+  stepN(m, [{ light: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 4); // attackT 4
+  stepN(m, [{ special: true }, IDLE], 1); // attackT 5: inside
+  assert.equal(m.fighters[0].attack?.name, 'Cloud Somersault', 'cancelled into the special');
+  assert.equal(m.fighters[0].attackTier, 'special');
+  // Outside: same press at attackT 10 on a whiffed jab is refused.
+  const m2 = createMatch('wukong', 'thor');
+  toFight(m2);
+  m2.fighters[1].x = 800;
+  stepN(m2, [{ light: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 9); // attackT 9
+  stepN(m2, [{ special: true }, IDLE], 1); // attackT 10: past the window
+  assert.equal(m2.fighters[0].attack?.name, 'Quick Jab', 'whiffed cancel outside the window is refused');
+});
+
+test('cancel: special -> super only at full meter, and the super spends it all', () => {
+  // Full meter: Wukong Staff Whirl (12/6/16, window [12, 26)) -> super.
+  // (Athena's Spear Vault cannot be the demo: it is airborne, and a super
+  // can never fire mid-air — the pre-existing rule, unchanged here.)
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true, right: true }, IDLE], 1); // forward+special = Staff Whirl
+  stepN(m, [IDLE, IDLE], 11); // attackT 11
+  stepN(m, [{ special: true, heavy: true }, IDLE], 1); // attackT 12: inside
+  assert.equal(m.fighters[0].attack?.name, 'Seventy-Two Transformations', 'cancelled into the super');
+  assert.equal(m.fighters[0].meter, 0, 'the super spent the whole meter');
+  stepN(m, [IDLE, IDLE], 30);
+  assert.equal(m.fighters[0].meter, 0, 'super hits refund nothing');
+  // Short meter: the same cancel is refused and the meter is untouched.
+  const m2 = createMatch('wukong', 'thor');
+  toFight(m2);
+  closeUp(m2);
+  m2.fighters[0].meter = 50;
+  stepN(m2, [{ special: true, right: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 11);
+  stepN(m2, [{ special: true, heavy: true }, IDLE], 1);
+  assert.equal(m2.fighters[0].attack?.name, 'Staff Whirl', 'short-meter super cancel refused');
+  assert.ok(m2.fighters[0].meter > 0 && m2.fighters[0].meter < METER_MAX, `meter untouched (${m2.fighters[0].meter})`);
+});
+
+test('cancel on-hit: light -> heavy fires after the light lands, whiffed light cannot cancel to heavy', () => {
+  // Hit case: press heavy at attackT 10 — past the [4, 9) timing window,
+  // but the light LANDED, so the on-hit window (until the move ends at 12)
+  // still lets it cancel.
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  stepN(m, [{ light: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 9); // attackT 9; the jab hit at attackT 4
+  assert.ok(m.fighters[0].hasHit, 'the jab landed');
+  stepN(m, [{ heavy: true }, IDLE], 1); // attackT 10
+  assert.equal(m.fighters[0].attack?.name, 'Spinning Kick', 'on-hit light cancelled to heavy');
+  // Whiff case: the identical press on a whiffed jab is refused.
+  const m2 = createMatch('wukong', 'thor');
+  toFight(m2);
+  m2.fighters[1].x = 800;
+  stepN(m2, [{ light: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 9);
+  assert.equal(m2.fighters[0].hasHit, false, 'the jab whiffed');
+  stepN(m2, [{ heavy: true }, IDLE], 1);
+  assert.equal(m2.fighters[0].attack?.name, 'Quick Jab', 'whiffed light cannot cancel to heavy');
+  // On-hit light -> special also works in the second half of recovery.
+  const m3 = createMatch('wukong', 'thor');
+  toFight(m3);
+  closeUp(m3);
+  stepN(m3, [{ light: true }, IDLE], 1);
+  stepN(m3, [IDLE, IDLE], 9);
+  stepN(m3, [{ special: true }, IDLE], 1);
+  assert.equal(m3.fighters[0].attack?.name, 'Cloud Somersault', 'on-hit light cancelled to special');
+});
+
+test('cancel: no special -> special, no normal -> normal, super cannot be cancelled', () => {
+  // Special -> special: refused even inside the window.
+  const m = createMatch('athena', 'anubis');
+  toFight(m);
+  closeUp(m);
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 11);
+  stepN(m, [{ special: true }, IDLE], 1);
+  assert.equal(m.fighters[0].attack?.name, 'Spear Vault', 'special cannot cancel to special');
+  // Normal -> normal (light -> light): refused even inside the window.
+  const m2 = createMatch('wukong', 'thor');
+  toFight(m2);
+  m2.fighters[1].x = 800;
+  stepN(m2, [{ light: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 4);
+  stepN(m2, [{ light: true }, IDLE], 1);
+  assert.equal(m2.fighters[0].attack?.name, 'Quick Jab', 'light cannot cancel to light');
+  // Super -> anything: refused mid-super.
+  const m3 = createMatch('athena', 'anubis');
+  toFight(m3);
+  closeUp(m3);
+  m3.fighters[0].meter = 100;
+  stepN(m3, [{ special: true, heavy: true }, IDLE], 1);
+  stepN(m3, [IDLE, IDLE], 14);
+  stepN(m3, [{ special: true }, IDLE], 1);
+  assert.equal(m3.fighters[0].attack?.name, 'Judgment of the Owl', 'super cannot be cancelled');
+});
+
+test('anti-infinite: scripted cancel loop cannot lock the victim forever', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  let escaped = false;
+  for (let frame = 0; frame < 240 && !escaped && m.phase === 'fight'; frame += 1) {
+    const p1 = m.fighters[0];
+    // Mash the loop: light from neutral, special mid-attack (cancel attempt),
+    // light mid-special (illegal special -> normal, must fail).
+    let input = IDLE;
+    if (p1.state === 'idle' || p1.state === 'walk') input = { light: true };
+    else if (p1.state === 'attack') input = frame % 2 === 0 ? { special: true } : { light: true };
+    stepMatch(m, [input, IDLE]);
+    // Keep the pair in range so the loop gets every chance to continue.
+    if (m.phase === 'fight') closeUp(m);
+    if (frame > 30 && m.fighters[1].state === 'idle') escaped = true;
+  }
+  assert.ok(escaped || m.phase !== 'fight', 'victim escaped the loop (hitstun decay broke it) or the round ended');
+});
+
+test('hit/block events carry kind + heavy + tier for scene hit-stop scaling', () => {
+  // Light hit: Wukong Quick Jab, 30 dmg.
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  stepN(m, [{ light: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 4); // hit lands on attackT 4
+  const hit = m.events.find((e) => e.type === 'hit');
+  assert.ok(hit, 'hit event present');
+  assert.equal(hit.kind, 'light');
+  assert.equal(hit.heavy, false);
+  assert.equal(hit.moveKind, 'strike');
+  assert.equal(hit.tier, 'light');
+  assert.equal(hit.dmg, 30);
+  // Heavy-tier hit: Thor Hammer Swing, 70 dmg.
+  const m2 = createMatch('thor', 'wukong');
+  toFight(m2);
+  closeUp(m2);
+  stepN(m2, [{ light: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 12); // hit lands on attackT 12
+  const hit2 = m2.events.find((e) => e.type === 'hit');
+  assert.ok(hit2, 'heavy hit event present');
+  assert.equal(hit2.kind, 'heavy');
+  assert.equal(hit2.heavy, true);
+  assert.equal(hit2.moveKind, 'strike');
+  assert.equal(hit2.tier, 'heavy');
+  // Block event: same light, defender holding block.
+  const m3 = createMatch('wukong', 'thor');
+  toFight(m3);
+  closeUp(m3);
+  stepN(m3, [{ light: true }, { block: true }], 1);
+  stepN(m3, [IDLE, { block: true }], 4);
+  const block = m3.events.find((e) => e.type === 'block');
+  assert.ok(block, 'block event present');
+  assert.equal(block.kind, 'light');
+  assert.equal(block.heavy, false);
+  assert.equal(block.moveKind, 'strike');
+  assert.equal(block.tier, 'light');
+  // Super hit: Athena super, 230 dmg in one shadow hit.
+  const m4 = createMatch('athena', 'thor');
+  toFight(m4);
+  closeUp(m4);
+  m4.fighters[0].meter = 100;
+  stepN(m4, [{ special: true, heavy: true }, IDLE], 1);
+  stepN(m4, [IDLE, IDLE], 10); // hit lands on attackT 10
+  const hit4 = m4.events.find((e) => e.type === 'hit');
+  assert.ok(hit4, 'super hit event present');
+  assert.equal(hit4.kind, 'super');
+  assert.equal(hit4.heavy, true);
+  assert.equal(hit4.moveKind, 'super');
+  assert.equal(hit4.tier, 'super');
+});
+
+test('block: walk-back does not block; S / down-arrow is the instant crouch block', () => {
+  // Walking away from the opponent is NOT a block: the light lands.
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ light: true }, { right: true }], 1); // P2 holds away (right)
+  stepN(m, [IDLE, { right: true }], 12);
+  assert.ok(m.fighters[1].hp < hpBefore, 'walk-back took damage, it is not a block');
+  assert.equal(m.fighters[1].state, 'hitstun', 'walk-back victim is in hitstun, not blockstun');
+  // Holding S / down-arrow blocks instantly and roots the fighter in place.
+  const m2 = createMatch('wukong', 'thor');
+  toFight(m2);
+  closeUp(m2);
+  const x0 = m2.fighters[1].x;
+  stepN(m2, [IDLE, { block: true }], 5);
+  assert.equal(m2.fighters[1].state, 'block', 'S is an instant crouch block');
+  assert.equal(m2.fighters[1].x, x0, 'blocking does not walk');
+  const hp2 = m2.fighters[1].hp;
+  stepN(m2, [{ light: true }, { block: true }], 1);
+  stepN(m2, [IDLE, { block: true }], 12);
+  assert.equal(m2.fighters[1].hp, hp2, 'crouch block took no damage');
+});
+
+test('chord buffer: super chord counts when both halves are pressed within 5 frames (2KRO)', () => {
+  assert.equal(CHORD_WINDOW_FRAMES, 5);
+  // H tapped and RELEASED, G tapped 2 frames later: still a chord.
+  const t = makeFakeScene();
+  const tracker = createInputTracker();
+  tracker.attach(t.fakeScene);
+  t.handlers.keydown(t.key('KeyH'));
+  let input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, false, 'H alone is not a super');
+  tracker.endFrame();
+  t.handlers.keyup(t.key('KeyH'));
+  tracker.read(P1_KEYS, 1);
+  tracker.endFrame();
+  t.handlers.keydown(t.key('KeyG'));
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, true, 'H released + G 2 frames later is still a chord');
+  assert.equal(input.heavy, true);
+  // ...but 6+ frames apart it is not a chord any more.
+  const t2 = makeFakeScene();
+  const tracker2 = createInputTracker();
+  tracker2.attach(t2.fakeScene);
+  t2.handlers.keydown(t2.key('KeyH'));
+  tracker2.read(P1_KEYS, 1);
+  tracker2.endFrame();
+  t2.handlers.keyup(t2.key('KeyH'));
+  for (let i = 0; i < CHORD_WINDOW_FRAMES + 1; i += 1) { tracker2.read(P1_KEYS, 1); tracker2.endFrame(); }
+  t2.handlers.keydown(t2.key('KeyG'));
+  input = tracker2.read(P1_KEYS, 1);
+  assert.equal(input.super, false, 'halves pressed too far apart are not a chord');
+  assert.equal(input.heavy, true);
+  // Legacy hold+tap is NOT regressed: H held 10 frames, then G tapped.
+  const t3 = makeFakeScene();
+  const tracker3 = createInputTracker();
+  tracker3.attach(t3.fakeScene);
+  t3.handlers.keydown(t3.key('KeyH'));
+  for (let i = 0; i < 10; i += 1) { tracker3.read(P1_KEYS, 1); tracker3.endFrame(); }
+  t3.handlers.keydown(t3.key('KeyG'));
+  input = tracker3.read(P1_KEYS, 1);
+  assert.equal(input.super, true, 'long hold + tap is still a chord');
+});
+
+test('alt-super: Space fires P1 super, Enter / Shift fire P2 super (single press)', () => {
+  const t = makeFakeScene();
+  const tracker = createInputTracker();
+  tracker.attach(t.fakeScene);
+  // P1: Space alone is a super, and only on the press frame.
+  t.handlers.keydown(t.key('Space'));
+  let input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, true, 'Space is the P1 alt-super');
+  assert.equal(input.special, false);
+  assert.equal(input.heavy, false);
+  tracker.endFrame();
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, false, 'held Space does not repeat the super');
+  t.handlers.keyup(t.key('Space'));
+  tracker.endFrame();
+  // Space is NOT a P2 super.
+  t.handlers.keydown(t.key('Space'));
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.super, false, 'Space means nothing to P2');
+  t.handlers.keyup(t.key('Space'));
+  tracker.endFrame();
+  // P2: Enter, then either Shift.
+  t.handlers.keydown(t.key('Enter'));
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.super, true, 'Enter is the P2 alt-super');
+  tracker.endFrame();
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.super, false, 'held Enter does not repeat the super');
+  t.handlers.keyup(t.key('Enter'));
+  tracker.endFrame();
+  t.handlers.keydown(t.key('ShiftLeft'));
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.super, true, 'left Shift is a P2 alt-super');
+  t.handlers.keyup(t.key('ShiftLeft'));
+  tracker.endFrame();
+  t.handlers.keydown(t.key('ShiftRight'));
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.super, true, 'right Shift is a P2 alt-super');
+  // Rules level: the alt-super flag fires a real super at full meter.
+  const m = createMatch('athena', 'anubis');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  stepN(m, [{ super: true }, IDLE], 1);
+  assert.equal(m.fighters[0].attack?.name, 'Judgment of the Owl', 'P1 alt-super fired the super');
+  assert.equal(m.fighters[0].meter, 0);
+  const m2 = createMatch('anubis', 'athena');
+  toFight(m2);
+  closeUp(m2);
+  m2.fighters[1].meter = 100;
+  stepN(m2, [IDLE, { super: true }], 1);
+  assert.equal(m2.fighters[1].attack?.name, 'Judgment of the Owl', 'P2 alt-super fired the super');
+  assert.equal(m2.fighters[1].meter, 0);
+});
+
+test('input identity: e.code (not e.key) + preventDefault on all control keys', () => {
+  const t = makeFakeScene();
+  const tracker = createInputTracker();
+  tracker.attach(t.fakeScene);
+  // ';' by physical code works even when e.key would differ by layout...
+  t.handlers.keydown({ code: 'Semicolon', key: ';', preventDefault: () => { t.prevented.push('Semicolon'); } });
+  let input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.special, true, 'Semicolon by e.code fires the P2 special');
+  // ...and a ';' arriving under the WRONG code is ignored: e.key is not read.
+  t.handlers.keyup({ code: 'Semicolon' });
+  tracker.endFrame();
+  t.handlers.keydown({ code: 'KeyQ', key: ';', preventDefault: () => { t.prevented.push('KeyQ'); } });
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.special, false, 'e.key alone never fires a control');
+  // preventDefault: every control key, but no browser key.
+  for (const code of ['ArrowLeft', 'ArrowUp', 'Space', 'Enter', 'ShiftLeft', 'KeyF', 'Semicolon']) {
+    t.handlers.keydown(t.key(code));
+  }
+  for (const code of ['ArrowLeft', 'ArrowUp', 'Space', 'Enter', 'ShiftLeft', 'KeyF', 'Semicolon']) {
+    assert.ok(t.prevented.includes(code), `preventDefault called for ${code}`);
+  }
+  assert.ok(!t.prevented.includes('KeyQ'), 'no preventDefault for a non-control key');
+  // addCapture received the full control set (arrows, Space, Enter, Shift,
+  // letters, Semicolon) so the page never scrolls / Quick-Finds mid-fight.
+  const captured = t.captured.flat();
+  for (const code of ['Semicolon', 'Space', 'Enter', 'ShiftLeft', 'ShiftRight', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyF', 'KeyG', 'KeyH', 'KeyK', 'KeyL']) {
+    assert.ok(captured.includes(code), `addCapture includes ${code}`);
+  }
+  assert.ok(CONTROL_CODES.has('Semicolon') && CONTROL_CODES.has('Space') && CONTROL_CODES.has('Enter'));
+});
+
+test('blur clears held keys and pending chord halves; Enter does not ghost after the KO guard', () => {
+  const t = makeFakeScene();
+  const tracker = createInputTracker();
+  tracker.attach(t.fakeScene);
+  // A held Special is forgotten on blur, and its chord half with it.
+  t.handlers.keydown(t.key('KeyH'));
+  let input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.special, true);
+  tracker.endFrame();
+  t.handlers.blur();
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.special, false, 'blur cleared the held key');
+  assert.equal(tracker.isDown('KeyH'), false);
+  t.handlers.keydown(t.key('KeyG'));
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, false, 'blur cleared the pending chord half');
+  assert.equal(input.heavy, true);
+  tracker.endFrame();
+  // Explicit clear() does the same for a stuck Light.
+  t.handlers.keydown(t.key('KeyF'));
+  tracker.clear();
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.light, false);
+  // QA detail 2: Enter pressed during the 500ms KO guard must not ghost
+  // into a super once the guard lifts. The scene keeps calling read +
+  // endFrame every step, so the edge is consumed while the guard runs.
+  const t2 = makeFakeScene();
+  const tracker2 = createInputTracker();
+  tracker2.attach(t2.fakeScene);
+  t2.handlers.keydown(t2.key('Enter'));
+  input = tracker2.read(P2_KEYS, -1);
+  assert.equal(input.super, true, 'Enter is a P2 super while it is pressed');
+  for (let i = 0; i < 30; i += 1) { tracker2.endFrame(); tracker2.read(P2_KEYS, -1); } // ~500ms of guard
+  input = tracker2.read(P2_KEYS, -1);
+  assert.equal(input.super, false, 'held Enter does not re-fire after the guard');
+  t2.handlers.keyup(t2.key('Enter'));
+  tracker2.endFrame();
+  input = tracker2.read(P2_KEYS, -1);
+  assert.equal(input.super, false, 'released Enter stays silent');
+  // A press + release entirely inside the guard leaves no edge behind.
+  t2.handlers.keydown(t2.key('Enter'));
+  t2.handlers.keyup(t2.key('Enter'));
+  tracker2.endFrame();
+  input = tracker2.read(P2_KEYS, -1);
+  assert.equal(input.super, false, 'Enter pressed and released inside the guard never fires');
+  // The tracker only ever reports plain input data: no menu / start /
+  // reset action can be triggered from here — the scene owns those.
+  assert.deepEqual(Object.keys(tracker2.read(P2_KEYS, -1)).sort(),
+    ['block', 'down', 'heavy', 'jump', 'left', 'light', 'right', 'special', 'super']);
 });

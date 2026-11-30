@@ -5,17 +5,29 @@
 //   light/heavy/special are edge-triggered (true only on the press frame).
 //   left/right are relative to the arena; the scene converts them to
 //   toward/away from the opponent before calling stepMatch.
+//
+// KOF FEEL (rev 1+2): one 5-frame input buffer per fighter (aged in rules
+// frame-steps, so hit-stop freezes it with the rest of the match) plus
+// cancel windows — normal -> special and special -> super inside the
+// active frames + first half of recovery, and an on-hit light -> heavy /
+// light -> special that stays open until the light ends. Cancels only cut
+// the attacker's recovery; frame data, damage, hitstun and stun are
+// untouched, and the hitstun-decay + juggle-cap-1 + knockdown anti-infinite
+// rules still apply in full.
 
 import { ARENA, ROUND_SECONDS, METER_MAX, fighterById } from '../fighters.js';
 
 export const GRAVITY = 0.9;
 export const WALK_PUSH = 2.2;
+// Input buffer lifetime, in rules frame-steps (not wall time).
+export const INPUT_BUFFER_FRAMES = 5;
 
 function makeFighter(def, x, facing) {
   return {
     def, x, y: ARENA.groundY, vx: 0, vy: 0, facing,
     hp: def.hp, maxHp: def.hp, meter: 0,
     state: 'idle', stateT: 0, attack: null, attackT: 0, attackHits: 0,
+    attackTier: null, buffer: null,
     hasHit: false, blocking: false, onGround: true,
     stun: 0, combo: 0, juggled: false, invuln: 0, armor: 0,
     countering: false, slow: 0, down: false, downT: 0,
@@ -45,17 +57,28 @@ function isSuperKind(kind) {
   return kind === 'super' || kind === 'superStorm' || kind === 'superSlam' || kind === 'superTeleport';
 }
 
-function startAttack(f, move, kind) {
+function startAttack(f, move, kind, tier) {
   f.attack = move; f.attackT = 0; f.attackHits = 0; f.hasHit = false;
+  f.attackTier = tier || null;
   f.state = 'attack'; f.stateT = 0; f.vx = 0;
+  // A fresh attack — or a cancel into one — drops the previous move's
+  // stance / armor / pass-through flags; the new move's kind effects
+  // re-apply below (in tryAttack, after this call). This also clears a
+  // stale Aegis Counter flag left over when a counter move was interrupted
+  // by a projectile (which never reaches the counter branch in applyHit).
+  f.countering = false; f.armor = 0; f.passThrough = false;
   if (kind === 'counter') { f.countering = true; }
   if (kind === 'armor') { f.armor = 1; }
   return true;
 }
 
-function tryAttack(match, i, move, kind) {
+function tryAttack(match, i, move, kind, tier, isCancel = false) {
   const f = match.fighters[i];
-  if (f.state === 'attack' || f.state === 'hitstun' || f.state === 'blockstun' || f.state === 'down' || f.state === 'ko') return false;
+  if (f.state === 'hitstun' || f.state === 'blockstun' || f.state === 'down' || f.state === 'ko') return false;
+  // The attack-state gate is bypassed only for a validated cancel, which
+  // interrupts the current move; every other mid-attack press is refused
+  // here and left in the input buffer instead.
+  if (f.state === 'attack' && !isCancel) return false;
   if (!f.onGround && kind !== 'dive' && kind !== 'vault' && kind !== 'somersault') return false;
   // Baal stance tuning: Thunder Club is 2f faster in Storm, +15 dmg in Mountain;
   // Bull Charge gains 1-hit armor while running in Mountain stance.
@@ -85,7 +108,7 @@ function tryAttack(match, i, move, kind) {
   }
   // Kind effects run AFTER startAttack: it zeroes velocity, so a dash set
   // before it would never move (that bug killed every dash until now).
-  const started = startAttack(f, move, kind);
+  const started = startAttack(f, move, kind, tier);
   if (kind === 'dash') { f.invuln = Math.max(f.invuln, move.invuln || 6); f.vx = f.facing * 11; if (move.passThrough) f.passThrough = true; }
   if (kind === 'charge' && f.def.id === 'baal' && f.stance === 'mountain') f.armor = 1;
   if (kind === 'teleport' || kind === 'superTeleport') {
@@ -149,6 +172,16 @@ function fireSpecial(match, i, move) {
   }
 }
 
+// Damage tier for the scene's hit-stop scaling (light 3f, heavy 4-6f,
+// super 6-8f). `kind` on the event carries the TIER — the scene keys its
+// hit-stop table on 'light' / 'heavy' / 'super' — while the raw move kind
+// ('strike', 'super', 'projectile', 'storm', ...) rides in `moveKind` and
+// the same tier string is repeated in `tier` for explicitness.
+function damageTier(move) {
+  if (isSuperKind(move.kind)) return 'super';
+  return move.dmg >= 70 ? 'heavy' : 'light';
+}
+
 function applyHit(match, atk, def, move, opts = {}) {
   const events = match.events;
   const unblockable = move.kind === 'grab' || opts.unblockable;
@@ -181,7 +214,8 @@ function applyHit(match, atk, def, move, opts = {}) {
     def.meter = Math.min(METER_MAX, def.meter + 2);
     // A super that is blocked does not refund the attacker's meter.
     if (!isSuperKind(move.kind)) atk.meter = Math.min(METER_MAX, atk.meter + 2);
-    events.push({ type: 'block', by: match.fighters.indexOf(def), x: def.x - def.facing * 20, y: def.y - def.def.height * 0.6 });
+    const blockTier = damageTier(move);
+    events.push({ type: 'block', by: match.fighters.indexOf(def), x: def.x - def.facing * 20, y: def.y - def.def.height * 0.6, kind: blockTier, moveKind: move.kind, heavy: move.dmg >= 70, tier: blockTier });
     return 'block';
   }
   // Armor absorbs one hit without flinching.
@@ -210,7 +244,10 @@ function applyHit(match, atk, def, move, opts = {}) {
   def.meter = Math.min(METER_MAX, def.meter + 4);
   match.hitStop = dmg >= 100 ? 6 : 3;
   match.shake = Math.max(match.shake, dmg >= 100 ? 8 : 4);
-  events.push({ type: 'hit', by: match.fighters.indexOf(atk), x: def.x, y: def.y - def.def.height * 0.62, dmg, big: dmg >= 70 });
+  // Tier from the ADJUSTED damage (Baal stance modifies dmg above), so the
+  // scene's hit-stop matches the damage actually dealt.
+  const hitTier = isSuperKind(move.kind) ? 'super' : (dmg >= 70 ? 'heavy' : 'light');
+  events.push({ type: 'hit', by: match.fighters.indexOf(atk), x: def.x, y: def.y - def.def.height * 0.62, dmg, big: dmg >= 70, kind: hitTier, moveKind: move.kind, heavy: dmg >= 70, tier: hitTier });
   if (def.hp <= 0) {
     def.state = 'ko'; def.stateT = 0; def.hp = 0;
     events.push({ type: 'ko', by: match.fighters.indexOf(atk) });
@@ -249,7 +286,7 @@ function resolveAttackHit(match, i) {
     if (dist <= m.range + 20 && (m.antiAir ? airborne || dist <= m.range : !airborne)) {
       f.attackHits += 1;
       o.x = f.x + f.facing * 46;
-      applyHit(match, f, o, m);
+      if (applyHit(match, f, o, m) === 'hit') f.hasHit = true;
       match.events.push({ type: 'grab', by: i });
     }
     return;
@@ -278,7 +315,7 @@ function resolveAttackHit(match, i) {
         unblockable = f.def.id === 'anubis' ? o.state === 'attack'
           : f.def.id === 'mamiwata' ? !!o.blocking : false;
       }
-      applyHit(match, f, o, m, { unblockable });
+      if (applyHit(match, f, o, m, { unblockable }) === 'hit') f.hasHit = true;
     }
     return;
   }
@@ -290,7 +327,7 @@ function resolveAttackHit(match, i) {
     const dist = Math.abs(o.x - f.x);
     if (dist <= m.range + o.def.width / 2) {
       f.attackHits += 1;
-      applyHit(match, f, o, { ...m, dmg: Math.round(m.dmg / totalHits) });
+      if (applyHit(match, f, o, { ...m, dmg: Math.round(m.dmg / totalHits) }) === 'hit') f.hasHit = true;
     }
     return;
   }
@@ -298,8 +335,94 @@ function resolveAttackHit(match, i) {
   const hb = attackHitbox(f);
   if (boxesOverlap(hb, hurtbox(o))) {
     f.attackHits += 1;
-    applyHit(match, f, o, m);
+    // A blocked strike is NOT a hit: only a landed hit opens the on-hit
+    // cancel (light -> heavy / light -> special). A counter reply against
+    // the attacker returns 'counter', also not a hit.
+    if (applyHit(match, f, o, m) === 'hit') f.hasHit = true;
   }
+}
+
+// --- Input buffer + cancel windows (KOF feel) ---
+// One buffered attack intent per fighter:
+//   { action: 'light'|'heavy'|'special'|'super', toward, down, special, age }
+// `toward` / `down` freeze the directional intent at press time (which
+// special fires); `special` records whether the press included the Special
+// key, so a chord without a full meter can still fall back to the special.
+// Latest press wins. The buffer ages in rules frame-steps and expires after
+// INPUT_BUFFER_FRAMES steps without a valid window.
+function captureAttackInput(f, o, input) {
+  const chord = !!(input.super || (input.special && input.heavy));
+  let action = null;
+  if (chord) action = 'super';
+  else if (input.special) action = 'special';
+  else if (input.light) action = 'light';
+  else if (input.heavy) action = 'heavy';
+  if (!action) return;
+  const dir = (input.left ? -1 : 0) + (input.right ? 1 : 0);
+  const toward = o.x > f.x ? 1 : -1;
+  f.buffer = { action, toward: dir === toward, down: !!input.down, special: !!input.special, age: 0 };
+}
+
+function dispatchSpecial(match, i, cand, isCancel = false) {
+  const f = match.fighters[i];
+  const s = f.def.specials;
+  if (cand.down) return tryAttack(match, i, s[2], s[2].kind, 'special', isCancel);
+  if (cand.toward) return tryAttack(match, i, s[1], s[1].kind, 'special', isCancel);
+  return tryAttack(match, i, s[0], s[0].kind, 'special', isCancel);
+}
+
+// Fire a buffered (or just-pressed) attack. A super chord without a full
+// meter falls back to the special — legacy behaviour: Special+Heavy at <100
+// fires the special, never nothing. A one-press alt-super (Space / Enter /
+// Shift) has no Special half, so it never falls back. The fallback is also
+// disabled on the cancel path, where special -> special is not a legal
+// cancel: a short-meter super cancel simply fails and the buffer ages out.
+function dispatchAttack(match, i, cand, isCancel = false) {
+  const f = match.fighters[i];
+  if (cand.action === 'super') {
+    if (tryAttack(match, i, f.def.super, f.def.super.kind, 'super', isCancel)) return true;
+    if (!isCancel && cand.special) return dispatchSpecial(match, i, cand, isCancel);
+    return false;
+  }
+  if (cand.action === 'special') return dispatchSpecial(match, i, cand, isCancel);
+  if (cand.action === 'light') return tryAttack(match, i, f.def.light, 'strike', 'normal', isCancel);
+  if (cand.action === 'heavy') return tryAttack(match, i, f.def.heavy, 'strike', 'normal', isCancel);
+  return false;
+}
+
+function cancelWindowEnd(m) {
+  return m.startup + m.active + Math.floor(m.recovery / 2);
+}
+
+function isLightMove(f) {
+  return !!f.attack && f.attack.name === f.def.light.name;
+}
+
+// Cancel rules — they only cut the attacker's recovery. Damage, frame data,
+// hitstun and the defender's stun are untouched:
+//   normal -> special : active frames + first half of recovery, hit or whiff
+//   special -> super  : same window, full meter only (tryAttack enforces
+//     the meter and spends it; a short meter fails, never falls back)
+//   light -> heavy / light -> special ON HIT: the window opens the moment
+//     the light lands (hasHit) and stays open until the move ends, second
+//     half of recovery included. A whiffed light can never cancel to heavy.
+//   Nothing else cancels: no normal -> normal (except on-hit light -> heavy),
+//   no special -> special, super cancels to nothing.
+function tryCancel(match, i) {
+  const f = match.fighters[i];
+  if (f.state !== 'attack' || !f.attack || !f.buffer) return false;
+  const m = f.attack;
+  const cand = f.buffer;
+  const inWindow = f.attackT >= m.startup && f.attackT < cancelWindowEnd(m);
+  const moveEnd = m.startup + m.active + m.recovery;
+  const onHitLight = f.attackTier === 'normal' && isLightMove(f) && f.hasHit
+    && f.attackT >= m.startup && f.attackT < moveEnd;
+  let ok = false;
+  if (cand.action === 'special' && f.attackTier === 'normal' && (inWindow || onHitLight)) ok = true;
+  else if (cand.action === 'heavy' && onHitLight) ok = true;
+  else if (cand.action === 'super' && f.attackTier === 'special' && inWindow) ok = true;
+  if (!ok) return false;
+  return dispatchAttack(match, i, cand, true);
 }
 
 function stepFighter(match, i, input) {
@@ -308,8 +431,16 @@ function stepFighter(match, i, input) {
   if (f.invuln > 0) f.invuln -= 1;
   if (f.flash > 0) f.flash -= 1;
   if (f.slow > 0) f.slow -= 1;
-  if (f.state === 'ko') { f.stateT += 1; return; }
+  // Age the buffer first: a press captured below starts at age 0, and a
+  // press from 6 steps ago is already gone before this frame is read.
+  if (f.buffer) {
+    f.buffer.age += 1;
+    if (f.buffer.age > INPUT_BUFFER_FRAMES) f.buffer = null;
+  }
+  if (f.state === 'ko') { f.buffer = null; f.stateT += 1; return; }
   if (f.state === 'down') {
+    // Knockdown eats buffered inputs: no automatic wake-up attack.
+    f.buffer = null;
     f.stateT += 1;
     if (f.stateT >= (f.downT || 45) && f.onGround) {
       f.state = 'idle'; f.stateT = 0; f.combo = 0;
@@ -320,10 +451,16 @@ function stepFighter(match, i, input) {
     }
     return;
   }
+  // Capture fresh attack presses in every actionable state — hitstun,
+  // blockstun, mid-attack, idle — so a press slightly early is buffered
+  // instead of swallowed.
+  captureAttackInput(f, o, input);
   if (f.state === 'hitstun' || f.state === 'blockstun') {
     f.stateT += 1;
-    if (f.stateT >= f.stun) { f.state = 'idle'; f.stateT = 0; f.combo = 0; }
-    return;
+    if (f.stateT >= f.stun) {
+      f.state = 'idle'; f.stateT = 0; f.combo = 0;
+      // Fall through: a buffered input fires on the recovery frame itself.
+    } else return;
   }
   if (f.state === 'attack') {
     const m = f.attack;
@@ -331,10 +468,14 @@ function stepFighter(match, i, input) {
     if (m.kind === 'charge') f.x += f.facing * 7; // Bull Charge runs forward through its active frames
     if (f.attackT === m.startup) fireSpecial(match, i, m);
     if (f.attackT >= m.startup && f.attackT < m.startup + m.active) resolveAttackHit(match, i);
+    // A counter reply can put the attacker in hitstun mid-swing: leave the
+    // stun alone instead of letting the attack-end branch clobber it.
+    if (f.state !== 'attack') return;
+    if (f.buffer && tryCancel(match, i)) { f.buffer = null; return; }
     if (f.attackT >= m.startup + m.active + m.recovery) {
       f.attack = null; f.state = 'idle'; f.stateT = 0; f.countering = false; f.passThrough = false;
-    }
-    return;
+      // Fall through: a buffered input fires on the recovery frame itself.
+    } else return;
   }
   // Idle / walk / jump: read fresh input.
   f.blocking = !!input.block && f.onGround;
@@ -344,8 +485,6 @@ function stepFighter(match, i, input) {
   let dir = 0;
   if (input.left) dir -= 1;
   if (input.right) dir += 1;
-  // Facing is relative to the opponent: pressing toward walks forward.
-  const toward = o.x > f.x ? 1 : -1;
   if (dir !== 0 && !f.blocking) {
     f.vx = dir * spd;
     f.walkPhase += 0.25;
@@ -359,19 +498,13 @@ function stepFighter(match, i, input) {
   }
   // Super is a chord: Special + Heavy together at full meter (input.super
   // is set by the keyboard tracker when either key is held and the other is
-  // tapped; the rules also accept special+heavy on the same frame). A full
-  // meter NEVER locks the player out of specials — Special alone always
-  // fires a special, even at MAX. Order matters: the chord is checked
-  // before light/heavy, or the heavy half of the chord would eat the input.
-  if ((input.super || (input.special && input.heavy)) && f.meter >= METER_MAX) {
-    tryAttack(match, i, f.def.super, f.def.super.kind);
-  } else if (input.special) {
-    const s = f.def.specials;
-    if (input.down) tryAttack(match, i, s[2], s[2].kind);
-    else if (dir === toward) tryAttack(match, i, s[1], s[1].kind);
-    else tryAttack(match, i, s[0], s[0].kind);
-  } else if (input.light) tryAttack(match, i, f.def.light, 'strike');
-  else if (input.heavy) tryAttack(match, i, f.def.heavy, 'strike');
+  // tapped, or by a one-press alt-super key; the rules also accept
+  // special+heavy on the same frame). A full meter NEVER locks the player
+  // out of specials — Special alone always fires a special, even at MAX.
+  // Order matters: the chord is checked before light/heavy, or the heavy
+  // half of the chord would eat the input. The buffered (or just-pressed)
+  // attack fires here, on the first frame the fighter is actionable.
+  if (f.buffer && dispatchAttack(match, i, f.buffer)) f.buffer = null;
 }
 
 function stepProjectiles(match) {
