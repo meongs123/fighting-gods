@@ -577,12 +577,15 @@ test('cancel: special -> super only at full meter, and the super spends it all',
   // Full meter: Wukong Staff Whirl (12/6/16, window [12, 26)) -> super.
   // (Athena's Spear Vault cannot be the demo: it is airborne, and a super
   // can never fire mid-air — the pre-existing rule, unchanged here.)
+  // NOTE: at full meter a fresh Special is held SPECIAL_HOLD_FRAMES (3)
+  // steps for a possible chord half, so the Whirl starts 3 steps late and
+  // the chord press lands 14 steps after the Special press, not 11.
   const m = createMatch('wukong', 'thor');
   toFight(m);
   closeUp(m);
   m.fighters[0].meter = 100;
   stepN(m, [{ special: true, right: true }, IDLE], 1); // forward+special = Staff Whirl
-  stepN(m, [IDLE, IDLE], 11); // attackT 11
+  stepN(m, [IDLE, IDLE], 14); // attackT 11 (3f of it is the chord hold)
   stepN(m, [{ special: true, heavy: true }, IDLE], 1); // attackT 12: inside
   assert.equal(m.fighters[0].attack?.name, 'Seventy-Two Transformations', 'cancelled into the super');
   assert.equal(m.fighters[0].meter, 0, 'the super spent the whole meter');
