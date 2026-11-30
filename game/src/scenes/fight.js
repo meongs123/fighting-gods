@@ -1,7 +1,8 @@
 // FIGHTING GODS — the fight scene. Rules live in rules/fight.js; this scene
 // only reads match state, draws it, and feeds keyboard input back in fixed
 // 1/60 s steps. HUD, stage, crowd, sparks, announcements and the winner
-// splash are all drawn here, KOF-'97 dense-screen style.
+// splash are all drawn here. Sparks come only from real hit/block/counter
+// events — never painted on for a screenshot.
 import { ARENA, ROUND_SECONDS, METER_MAX } from '../fighters.js';
 import { createMatch, stepMatch, rematch, cpuInput } from '../rules/fight.js';
 import { drawStage, drawCrowd, drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
@@ -29,7 +30,6 @@ export class FightScene extends Phaser.Scene {
     this.frozen = false;
     this.sparks = [];
     this.excitement = 0;
-    this.stagedSpark = null;
     this.shotReadySent = false;
 
     // Stage + crowd (static layer + animated crowd layer).
@@ -57,6 +57,13 @@ export class FightScene extends Phaser.Scene {
       this.add.text(66, 58, '', { fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontStyle: '700', color: '#ffffff' }),
       this.add.text(894, 58, '', { fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontStyle: '700', color: '#ffffff' }).setOrigin(1, 0),
     ];
+    this.archText = [
+      this.add.text(66, 74, '', { fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#b8bdd0' }),
+      this.add.text(894, 74, '', { fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#b8bdd0' }).setOrigin(1, 0),
+    ];
+    this.roundText = this.add.text(480, 72, '', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontStyle: '900', color: '#ffe9a8',
+    }).setOrigin(0.5).setStroke('#1c1430', 4);
     this.maxText = [
       this.add.text(66, 512, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a' }),
       this.add.text(894, 512, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a' }).setOrigin(1, 0),
@@ -67,7 +74,7 @@ export class FightScene extends Phaser.Scene {
     this.subText = this.add.text(480, 300, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '20px', color: '#ffffff', align: 'center',
     }).setOrigin(0.5).setStroke('#1c1430', 6);
-    this.helpText = this.add.text(480, 532, 'P1: WASD + F/G/H    ·    P2: ←→↑↓ + K/L/;    ·    S / ↓ block    ·    Esc pause    ·    M mute', {
+    this.helpText = this.add.text(480, 528, 'P1: WASD + F/G/H    ·    P2: ←→↑↓ + K/L/;    ·    S / ↓ block    ·    Esc pause    ·    M mute', {
       fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#d8dce8',
     }).setOrigin(0.5);
     this.pauseText = this.add.text(480, 270, 'PAUSED — Esc to resume', {
@@ -93,21 +100,28 @@ export class FightScene extends Phaser.Scene {
     // so a KO ending needs its splash set here, not from the event queue.
     if (this.shot) {
       stageShot(this.shot, this.match);
-      if (this.shot === 'fight') this.stagedSpark = { x: 500, y: 380 };
       this.frozen = true;
       this.drainEvents();
+      // Freeze the real hit sparks mid-bloom (t=8 of 14): at t=0 a spark
+      // is a 6px dot and reads as nothing in the still; the spark itself
+      // is from the real staged hit, at its real position.
+      for (const s of this.sparks) s.t = 8;
       if (this.shot === 'ko') {
+        // The KO shot shows K.O.! large and centred — the loser is down on
+        // the floor, the winner stands. WINNER belongs to the match-end
+        // splash in live play (drainEvents), not to the KO still.
+        this.announceText.setText('K.O.!');
         if (this.match.phase === 'matchEnd' && this.match.matchWinner >= 0) {
           const w = this.match.fighters[this.match.matchWinner];
-          this.announceText.setText('WINNER');
           this.subText.setText(`${w.def.name} — ${w.def.title}\nR rematch · T select · Esc title`);
-        } else {
-          this.announceText.setText('K.O.!');
         }
+        this.helpText.setVisible(false);
       }
     }
     this.nameText[0].setText(this.match.fighters[0].def.name);
     this.nameText[1].setText(this.match.fighters[1].def.name);
+    this.archText[0].setText(this.match.fighters[0].def.archetype);
+    this.archText[1].setText(this.match.fighters[1].def.archetype);
     window.__fight = { match: this.match, scene: this };
     window.__shotReady = false;
   }
@@ -194,15 +208,18 @@ export class FightScene extends Phaser.Scene {
       }
     }
 
-    // Sparks age.
-    for (const s of this.sparks) s.t += 1;
-    this.sparks = this.sparks.filter((s) => s.t < s.life);
+    // Sparks age — except on a frozen screenshot frame, where the real hit
+    // spark from the staged hit must stay visible for the capture.
+    if (!this.frozen) {
+      for (const s of this.sparks) s.t += 1;
+      this.sparks = this.sparks.filter((s) => s.t < s.life);
+    }
 
-    // Draw fighters.
+    // Draw fighters (scaled up slightly so they read at a glance).
     this.match.fighters.forEach((f, i) => {
       const v = this.fighterViews[i];
       v.c.setPosition(f.x, f.y);
-      v.c.setScale(f.facing, 1);
+      v.c.setScale(f.facing * 1.12, 1.12);
       v.g.clear();
       drawFighter(v.g, f, time);
     });
@@ -248,17 +265,6 @@ export class FightScene extends Phaser.Scene {
         fx.fillCircle(s.x, s.y, 4);
       }
     }
-    if (this.stagedSpark) {
-      const s = this.stagedSpark;
-      fx.lineStyle(3, 0xffd94a, 1);
-      for (let k = 0; k < 6; k += 1) {
-        const ang = (k / 6) * Math.PI * 2;
-        fx.lineBetween(s.x, s.y, s.x + Math.cos(ang) * 22, s.y + Math.sin(ang) * 22);
-      }
-      fx.fillStyle(0xffffff, 1);
-      fx.fillCircle(s.x, s.y, 5);
-    }
-
     this.drawHud(time);
     if (this.shot && !this.shotReadySent) {
       this.shotReadySent = true;
@@ -300,11 +306,12 @@ export class FightScene extends Phaser.Scene {
       g.fillStyle(k < this.match.wins[1] ? 0xffd94a : 0x555a6a, 1);
       g.fillCircle(884 - k * 18, 46, 6);
     }
-    // Timer.
+    // Timer — blank once the match is over (a KO still must not show a
+    // live countdown, and neither must a stale MAX meter or the help line).
     const secs = Math.max(0, Math.ceil(this.match.timer / 60));
-    this.timerText.setText(String(secs));
+    this.timerText.setText(this.match.phase === 'matchEnd' ? '' : String(secs));
     this.timerText.setColor(secs <= 10 && this.match.phase === 'fight' ? '#ff5a4a' : '#ffffff');
-    // Super meters.
+    // Super meters — hidden once the match is over.
     const meter = (x, frac, flip, full) => {
       g.fillStyle(0x1c1430, 1);
       g.fillRect(x, 500, 300, 12);
@@ -313,14 +320,15 @@ export class FightScene extends Phaser.Scene {
       if (flip) g.fillRect(x + (300 - fw), 500, fw, 12);
       else g.fillRect(x, 500, fw, 12);
     };
-    meter(66, f1.meter / METER_MAX, false, f1.meter >= METER_MAX);
-    meter(594, f2.meter / METER_MAX, true, f2.meter >= METER_MAX);
-    this.maxText[0].setText(f1.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'MAX — SUPER READY' : '') : '');
-    this.maxText[1].setText(f2.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'MAX — SUPER READY' : '') : '');
-    // Round label under the timer.
-    if (this.match.phase === 'fight' || this.match.phase === 'intro') {
-      g.fillStyle(0xffffff, 0.85);
-      g.fillRect(462, 74, 36, 3);
+    const matchOver = this.match.phase === 'matchEnd';
+    if (!matchOver) {
+      meter(66, f1.meter / METER_MAX, false, f1.meter >= METER_MAX);
+      meter(594, f2.meter / METER_MAX, true, f2.meter >= METER_MAX);
     }
+    this.maxText[0].setText(!matchOver && f1.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'MAX — SUPER READY' : '') : '');
+    this.maxText[1].setText(!matchOver && f2.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'MAX — SUPER READY' : '') : '');
+    if (matchOver && this.helpText) this.helpText.setVisible(false);
+    // Round label under the timer.
+    this.roundText.setText(matchOver ? '' : `ROUND ${this.match.round}`);
   }
 }

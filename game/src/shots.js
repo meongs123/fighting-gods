@@ -1,8 +1,12 @@
 // FIGHTING GODS — screenshot staging. Every shot runs the REAL rules forward
 // from a fresh match with scripted inputs, then freezes: the frame is what a
-// short real game looks like, and the same staging always gives the same frame.
-// ?shot=fight  — mid-fight: both gods hurt, meters part-full, a hit landing.
-// ?shot=ko    — the match is over: K.O. + WINNER splash on screen.
+// short real game looks like. Rules staging is deterministic — the same
+// scripted inputs always give the same match state — but the rendered PNG
+// is not claimed byte-identical across runs (that is only claimed for the
+// rules state). Nothing here hand-edits HP, meter or positions after the
+// run: values on screen are whatever the scripted fight produced.
+// ?shot=fight  — mid-fight: Wukong's Staff Whirl connecting, first active frame.
+// ?shot=ko    — the match is over: K.O. + winner splash on screen.
 import { stepMatch } from './rules/fight.js';
 
 const IDLE = {};
@@ -45,15 +49,41 @@ export function stageShot(name, match) {
     }
     return match;
   }
-  // 'fight': a lively mid-round frame. After the real run, place the gods
-  // centre-stage facing each other so the frame reads at a glance.
-  runScripted(match, 420);
-  match.fighters[0].meter = Math.max(match.fighters[0].meter, 62);
-  match.fighters[1].meter = Math.max(match.fighters[1].meter, 38);
-  match.fighters[1].hp = Math.min(match.fighters[1].hp, Math.floor(match.fighters[1].maxHp * 0.72));
-  for (const [f, x, facing] of [[match.fighters[0], 400, 1], [match.fighters[1], 560, -1]]) {
-    f.x = x; f.facing = facing; f.y = 470; f.vx = 0; f.vy = 0;
-    f.onGround = true; f.state = 'idle'; f.stateT = 0; f.attack = null; f.countering = false;
+  // 'fight': a real mid-round frame, not a posed idle. First a scripted
+  // brawl (real HP/meter damage), then re-centre the pair on the stage,
+  // drive Wukong into Staff Whirl range with walk inputs and freeze on the
+  // FIRST ACTIVE FRAME of the whirl, while the hit is landing — attacker
+  // mid-swing, defender in hitstun, spark from the real hit event. No
+  // teleporting to idle, no hand-edited HP/meter, no painted-on spark.
+  runScripted(match, 300);
+  if (match.phase !== 'fight') return match;
+  const p1 = match.fighters[0];
+  const p2 = match.fighters[1];
+  // Re-centre: both walk toward x=480 until their midpoint is near it, so
+  // the action reads centre-stage instead of drifting to a wall.
+  for (let i = 0; i < 240 && match.phase === 'fight'; i += 1) {
+    const mid = (p1.x + p2.x) / 2;
+    if (Math.abs(mid - 480) <= 60) break;
+    const to480 = (f) => (f.x < 474 ? { right: true } : f.x > 486 ? { left: true } : IDLE);
+    stepMatch(match, [to480(p1), to480(p2)]);
+  }
+  if (match.phase !== 'fight') return match;
+  // Walk P1 toward P2 until Staff Whirl (range 86) can connect.
+  for (let i = 0; i < 300 && match.phase === 'fight'; i += 1) {
+    if (Math.abs(p2.x - p1.x) <= 75 && p1.state !== 'attack' && p1.state !== 'hitstun' && p1.state !== 'blockstun' && p1.state !== 'down') break;
+    const toward = p2.x > p1.x ? 'right' : 'left';
+    stepMatch(match, [{ [toward]: true }, IDLE]);
+  }
+  if (match.phase !== 'fight' || p1.state === 'down' || p1.state === 'ko' || p2.state === 'ko') return match;
+  // Forward + special = Staff Whirl (specials[1]).
+  const toward = p2.x > p1.x ? 'right' : 'left';
+  stepMatch(match, [{ special: true, [toward]: true }, IDLE]);
+  // Step until the whirl's first active frame — the hit resolves on that
+  // very step, so the frozen frame shows the real connecting hit.
+  for (let i = 0; i < 40 && match.phase === 'fight'; i += 1) {
+    if (p1.attack && p1.attackT >= p1.attack.startup) break;
+    if (!p1.attack) break;
+    stepMatch(match, [IDLE, IDLE]);
   }
   return match;
 }

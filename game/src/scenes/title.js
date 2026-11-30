@@ -34,10 +34,10 @@ export class TitleScene extends Phaser.Scene {
       fontFamily: 'system-ui, sans-serif', fontSize: '15px', color: '#ffe9a8',
     }).setOrigin(0.5);
 
-    this.add.text(480, 350, 'P1:  WASD move · F light · G heavy · H special · H at MAX meter = SUPER', {
+    this.add.text(480, 350, 'P1:  WASD move · F light · G heavy · H special · H+G at MAX meter = SUPER', {
       fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#ffffff',
     }).setOrigin(0.5);
-    this.add.text(480, 376, 'P2:  ARROWS move · K light · L heavy · ; special · ; at MAX meter = SUPER', {
+    this.add.text(480, 376, 'P2:  ARROWS move · K light · L heavy · ; special · ;+L at MAX meter = SUPER', {
       fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#ffffff',
     }).setOrigin(0.5);
     this.add.text(480, 402, 'S / DOWN to block · Esc pause · M mute', {
@@ -49,9 +49,15 @@ export class TitleScene extends Phaser.Scene {
     }).setOrigin(0.5);
     this.tweens.add({ targets: go, alpha: 0.35, duration: 600, yoyo: true, repeat: -1 });
 
-    this.input.keyboard.on('keydown-ENTER', () => this.scene.start('select'));
-    this.input.keyboard.on('keydown-SPACE', () => this.scene.start('select'));
-    this.input.on('pointerdown', () => this.scene.start('select'));
+    const start = () => {
+      // First user gesture: start the music loop here (browsers block
+      // audio before a gesture, so startMusic has no earlier call site).
+      if (this.game.audio) { this.game.audio.unlock(); this.game.audio.startMusic(); }
+      this.scene.start('select');
+    };
+    this.input.keyboard.on('keydown-ENTER', start);
+    this.input.keyboard.on('keydown-SPACE', start);
+    this.input.on('pointerdown', start);
     if (this.game.audio) this.game.audio.unlock();
   }
 }

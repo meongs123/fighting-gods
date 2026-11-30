@@ -2,7 +2,14 @@
 // Frame data: startup / active / recovery in frames at 60 fps; damage in HP.
 // Specials are triggered by the Special key (H / ;) with a direction held:
 //   neutral = special 1, forward = special 2, down/back = special 3.
-// Super fires from the same Special key when the meter is full (100).
+// Super is a chord: Special + Heavy together at full meter (100). A full
+// meter never locks the player out of specials — Special alone always fires
+// a special. Super hits never refund the attacker's meter.
+// Balance caps from design.md: HP <= 1150, super damage <= 260, no zoner
+// with projectile + teleport, no grappler with a fast projectile.
+// Full-screen slam supers (superSlam) use range 999 = full arena by design
+// and only hit a grounded opponent. Aegis Counter (Athena) answers close
+// melee strikes only and can never KO (HP floor 1, intended).
 // Balance caps from design.md: HP <= 1150, super damage <= 260, no zoner
 // with projectile + teleport, no grappler with a fast projectile.
 
@@ -149,14 +156,14 @@ export const FIGHTERS = [
     light: move('Star Staff Swing', 9, 3, 12, 50, 76, 'strike'),
     heavy: move('Pack Slam', 10, 3, 14, 55, 58, 'strike'),
     specials: [
-      move('Star Call', 10, 2, 4, 0, 0, 'summon', { maxStars: 2, starDmg: 30 }),
+      move('Star Call', 16, 2, 4, 0, 0, 'summon', { maxStars: 2, starDmg: 30 }),
       move('Guiding Star Shot', 14, 2, 18, 60, 999, 'projectile', { speed: 6, hitstun: 18, blockstun: 12 }),
       move('Pack Mule Slam', 13, 4, 18, 70, 72, 'strike', { knockdown: true, hitstun: 18, blockstun: 12 }),
     ],
     super: move('Merchant of the Night Sky', 14, 18, 30, 240, 999, 'superStorm', { telegraph: 14, wide: true, hitstun: 30, blockstun: 20 }),
   },
   {
-    id: 'poseidon', name: 'POSEIDON', title: 'Lord of the Sea', myth: 'Greece',
+    id: 'poseidon', name: 'POSEIDON', title: 'Shaker of the Earth', myth: 'Greece',
     archetype: 'Bruiser (trident)', hp: 1150, speed: 3.0, jump: -13.5,
     height: 146, width: 66, colors: { main: 0x0f6b7a, second: 0x1f3a5e, accent: 0xffd94a, skin: 0xd9a066 },
     silhouette: 'poseidon', blurb: 'The sea itself answers when he lifts his trident.',
@@ -170,7 +177,7 @@ export const FIGHTERS = [
     super: move('Wrath of the Sea', 16, 10, 32, 260, 999, 'superSlam', { knockdown: true, hitstun: 30, blockstun: 20 }),
   },
   {
-    id: 'mamiwata', name: 'MAMI WATA', title: 'Serpent Queen of the Mirror', myth: 'West Africa',
+    id: 'mamiwata', name: 'MAMI WATA', title: 'the Mirror Queen', myth: 'West Africa',
     archetype: 'Mix-up / Trickster', hp: 950, speed: 3.9, jump: -14.5,
     height: 130, width: 48, colors: { main: 0xc22430, second: 0xf2f2f2, accent: 0x7fd4ff, skin: 0x8a5a3a },
     silhouette: 'mamiwata', blurb: 'The mirror shows you winning — until the serpent decides otherwise.',
@@ -191,11 +198,11 @@ export const FIGHTERS = [
 export const LOCKED_FIGHTERS = [
   { id: 'anuket', name: 'ANUKET', title: 'Lady of the Cataract', myth: 'Egypt', archetype: 'Rushdown' },
   { id: 'chalchiuhtlicue', name: 'CHALCHIUHTLICUE', title: 'Jade Skirt', myth: 'Aztec', archetype: 'Grappler' },
-  { id: 'enki', name: 'ENKI', title: 'Lord of the Abzu', myth: 'Sumerian', archetype: 'Zoner' },
+  { id: 'enki', name: 'ENKI', title: 'Lord of the Sweet Waters', myth: 'Sumerian', archetype: 'Zoner' },
   { id: 'gangga', name: 'GANGGA', title: 'Purifying Flow', myth: 'Hindu', archetype: 'Hit-and-run' },
   { id: 'mazu', name: 'MAZU', title: 'Guardian of Sailors', myth: 'China', archetype: 'Balanced' },
   { id: 'neptunus', name: 'NEPTUNUS', title: 'Roman Tide Wall', myth: 'Roman', archetype: 'Turtle' },
-  { id: 'njord', name: 'NJORD', title: 'Lord of Wind and Tide', myth: 'Norse', archetype: 'Stance-switcher' },
+  { id: 'njord', name: 'NJORD', title: 'Lord of Wind and Tide', myth: 'Norse', archetype: 'Stance' },
   { id: 'oceanus', name: 'OCEANUS', title: 'Encircling Ocean', myth: 'Titan', archetype: 'Turtle' },
   { id: 'ran', name: 'RAN', title: 'Queen of the Drowned', myth: 'Norse', archetype: 'Rushdown' },
   { id: 'suijin', name: 'SUIJIN', title: 'Lord of Rain and Koi', myth: 'Japan', archetype: 'Zoner' },

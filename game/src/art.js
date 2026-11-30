@@ -35,6 +35,22 @@ export function drawStage(g) {
   g.fillStyle(0x3a1f3a, 1);
   g.fillRect(392, 190, 14, 180); g.fillRect(554, 190, 14, 180);
   g.fillRect(372, 178, 224, 16); g.fillRect(388, 204, 192, 10);
+  // Hanging banners between the pillars, so the mid-band is not empty wall.
+  const bannerCols = [0x8a2a1e, 0x2b5aa6, 0xa86a1e, 0x3fae8a];
+  for (let b = 0; b < 4; b += 1) {
+    const bx = 115 + b * 220;
+    g.fillStyle(bannerCols[b % bannerCols.length], 1);
+    g.fillRect(bx, 216, 54, 96);
+    g.fillStyle(0xffe9a8, 1);
+    g.fillCircle(bx + 27, 252, 11);
+    g.fillStyle(0x1c1430, 1);
+    g.fillTriangle(bx, 312, bx + 54, 312, bx + 27, 292);
+  }
+  // Warm glow strip just above the floor, grounding the fighters.
+  g.fillStyle(0xff8c1a, 0.1);
+  g.fillRect(0, GY - 34, W, 34);
+  g.fillStyle(0xffe9a8, 0.12);
+  g.fillRect(0, GY - 6, W, 6);
   // Candi roof, right.
   g.fillTriangle(820, 250, 880, 180, 940, 250);
   g.fillRect(830, 250, 100, 120);
@@ -340,6 +356,25 @@ export function drawPortrait(g, def, size) {
   g.fillStyle(def.colors.skin, 1);
   g.fillCircle(size * 0.5, size * 0.36, size * 0.22);
   g.fillStyle(def.colors.accent, 1);
+  if (def.silhouette === 'hammer') { // Mjolnir head above + red beard below
+    g.fillStyle(0x8a8f96, 1);
+    g.fillRect(size * 0.28, size * 0.04, size * 0.44, size * 0.14);
+    g.fillStyle(def.colors.accent, 1);
+    g.fillTriangle(size * 0.38, size * 0.52, size * 0.62, size * 0.52, size * 0.5, size * 0.68);
+  }
+  if (def.silhouette === 'spear') { // plumed helm + spear tip
+    g.fillStyle(def.colors.second, 1);
+    g.fillTriangle(size * 0.3, size * 0.2, size * 0.5, size * 0.0, size * 0.7, size * 0.2);
+    g.fillStyle(def.colors.accent, 1);
+    g.fillTriangle(size * 0.46, size * 0.02, size * 0.56, size * 0.0, size * 0.54, size * 0.14);
+    g.fillStyle(def.colors.second, 1);
+    g.fillCircle(size * 0.78, size * 0.62, size * 0.12);
+  }
+  if (def.silhouette === 'wings') { // garuda wings spread behind the head
+    g.fillStyle(def.colors.accent, 1);
+    g.fillTriangle(size * 0.06, size * 0.3, size * 0.3, size * 0.12, size * 0.3, size * 0.5);
+    g.fillTriangle(size * 0.94, size * 0.3, size * 0.7, size * 0.12, size * 0.7, size * 0.5);
+  }
   if (def.silhouette === 'monkey') g.fillRect(size * 0.3, size * 0.12, size * 0.4, size * 0.08);
   if (def.silhouette === 'drums') { g.fillTriangle(size * 0.32, size * 0.2, size * 0.38, size * 0.02, size * 0.46, size * 0.2); g.fillTriangle(size * 0.54, size * 0.2, size * 0.62, size * 0.02, size * 0.68, size * 0.2); }
   if (def.silhouette === 'baal') { g.fillTriangle(size * 0.26, size * 0.22, size * 0.16, size * 0.02, size * 0.36, size * 0.16); g.fillTriangle(size * 0.74, size * 0.22, size * 0.84, size * 0.02, size * 0.64, size * 0.16); }
@@ -352,11 +387,13 @@ export function drawPortrait(g, def, size) {
   void s;
 }
 
-// Grey locked-slot portrait: a silhouette bust + a padlock, no colour, no face.
-export function drawLockedPortrait(g, size) {
-  g.fillStyle(0x2a2a34, 1);
+// Grey locked-slot portrait: a silhouette bust + a padlock, tinted per slot
+// (with the fighter's initial letter drawn as text by the select scene),
+// so the 15 locked slots are distinguishable instead of identical grey busts.
+export function drawLockedPortrait(g, size, tint = 0x2a2a34) {
+  g.fillStyle(tint, 1);
   g.fillRoundedRect(0, 0, size, size, 6);
-  g.fillStyle(0x555a6a, 1);
+  g.fillStyle(0x8b93a3, 1);
   g.fillCircle(size * 0.5, size * 0.38, size * 0.2);
   g.fillRoundedRect(size * 0.24, size * 0.6, size * 0.52, size * 0.34, 5);
   g.fillStyle(0x8b93a3, 1);

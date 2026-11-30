@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, stepMatch, rematch, cpuInput } from '../game/src/rules/fight.js';
 import { FIGHTERS, ARENA, METER_MAX, LOCKED_FIGHTERS } from '../game/src/fighters.js';
+import { createInputTracker, P1_KEYS, P2_KEYS } from '../game/src/input.js';
 
 const IDLE = {};
 const FIGHT_FRAMES = 80;
@@ -80,7 +81,7 @@ test('command grab is unblockable but whiffs out of range', () => {
   assert.equal(m2.fighters[1].hp, hp2, 'grab whiffed at long range');
 });
 
-test('super needs a full meter and spends it', () => {
+test('super needs a full meter and spends it (Special+Heavy chord)', () => {
   const m = createMatch('athena', 'anubis');
   toFight(m);
   closeUp(m);
@@ -92,10 +93,23 @@ test('super needs a full meter and spends it', () => {
   // Land from the earlier Spear Vault first: a super cannot fire mid-air.
   m.fighters[0].y = 470; m.fighters[0].onGround = true; m.fighters[0].state = 'idle'; m.fighters[0].attack = null;
   const hpBefore = m.fighters[1].hp;
-  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [{ special: true, heavy: true }, IDLE], 1);
   stepN(m, [IDLE, IDLE], 30);
-  assert.ok(m.fighters[0].meter <= 10, `meter spent by the super (now ${m.fighters[0].meter}, +6 from the hit)`);
+  assert.equal(m.fighters[0].meter, 0, `super spends the whole meter and its hits refund nothing (now ${m.fighters[0].meter})`);
   assert.ok(m.fighters[1].hp < hpBefore, 'super dealt damage');
+});
+
+test('full meter does not lock out specials: Special alone fires a special', () => {
+  const m = createMatch('athena', 'anubis');
+  toFight(m);
+  closeUp(m, 120); // Spear Vault carries Athena forward; give it room to land
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 20);
+  assert.ok(!m.events.some((e) => e.type === 'super'), 'special alone never fires the super, even at full meter');
+  assert.equal(m.fighters[0].attack?.name, 'Spear Vault', 'Special alone fired the special, not the super');
+  assert.ok(m.fighters[1].hp < m.fighters[1].maxHp, 'the special itself landed');
+  assert.equal(m.fighters[0].meter, METER_MAX, 'the special did not spend the meter');
 });
 
 test('hitstun decays across a combo and never drops below 4 frames', () => {
@@ -292,4 +306,187 @@ test('CPU brain returns a legal input object and approaches from range', () => {
   const input = cpuInput(m, 0, () => 0.5);
   assert.equal(typeof input.light, 'boolean');
   assert.ok(input.right === true || input.left === true || input.light || input.special);
+});
+
+test('Anubis super is unblockable ONLY while the opponent is attacking', () => {
+  // Defender blocking: the super is blockable, no damage.
+  const m = createMatch('anubis', 'thor');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  const hpBlocked = m.fighters[1].hp;
+  stepN(m, [{ special: true, heavy: true }, { block: true }], 1);
+  stepN(m, [IDLE, { block: true }], 30);
+  assert.equal(m.fighters[1].hp, hpBlocked, 'blocking defender takes no damage from Anubis super');
+  // (Events are filtered at the start of every step, so the block is proven
+  // by state, not by the event queue.)
+  assert.equal(m.fighters[1].state, 'blockstun', 'the super was blocked, not dodged');
+  // Defender attacking: the super is unblockable, full damage.
+  const m2 = createMatch('anubis', 'thor');
+  toFight(m2);
+  closeUp(m2);
+  m2.fighters[0].meter = 100;
+  const hpBefore = m2.fighters[1].hp;
+  stepN(m2, [{ special: true, heavy: true }, IDLE], 13);
+  // Thor's Hammer Swing starts now, still in 'attack' when the super lands.
+  stepN(m2, [IDLE, { heavy: true }], 1);
+  stepN(m2, [IDLE, IDLE], 20);
+  assert.ok(m2.fighters[1].hp < hpBefore - 200, `attacking defender takes the full super (${hpBefore} -> ${m2.fighters[1].hp})`);
+});
+
+test('Mami Wata super is unblockable ONLY while the opponent is blocking', () => {
+  const m = createMatch('mamiwata', 'thor');
+  toFight(m);
+  closeUp(m);
+  m.fighters[0].meter = 100;
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ special: true, heavy: true }, { block: true }], 1);
+  stepN(m, [IDLE, { block: true }], 30);
+  assert.ok(m.fighters[1].hp < hpBefore - 200, `blocking defender takes the full super (${hpBefore} -> ${m.fighters[1].hp})`);
+  assert.equal(m.fighters[1].state, 'hitstun', 'the super hit through the block, it was not blocked');
+});
+
+test('wake-up invulnerability stops the command-grab okizeme loop', () => {
+  const m = createMatch('thor', 'wukong');
+  toFight(m);
+  closeUp(m, 50);
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ special: true, right: true }, IDLE], 1); // forward+special = Mountain Grab
+  stepN(m, [IDLE, IDLE], 30);
+  assert.ok(m.fighters[1].hp < hpBefore, 'the first grab landed');
+  assert.equal(m.fighters[1].state, 'down', 'victim is down after the grab');
+  // Step until the victim gets up; the wake-up must carry invulnerability.
+  let woke = false;
+  for (let i = 0; i < 80 && !woke; i += 1) {
+    stepMatch(m, [IDLE, IDLE]);
+    if (m.fighters[1].state !== 'down') woke = true;
+  }
+  assert.ok(woke, 'victim woke up');
+  assert.ok(m.fighters[1].invuln > 0, `wake-up invulnerability granted (invuln=${m.fighters[1].invuln})`);
+  const hpAtWake = m.fighters[1].hp;
+  // Attacker is long recovered: an immediate re-grab must fail.
+  stepN(m, [{ special: true, right: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 30);
+  assert.equal(m.fighters[1].hp, hpAtWake, 'immediate re-grab on wake-up whiffs through invulnerability');
+});
+
+test('Raijin Storm Call lands on a stationary opponent', () => {
+  const m = createMatch('raijin', 'thor');
+  toFight(m);
+  m.fighters[0].x = 250; m.fighters[1].x = 700;
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ special: true, right: true }, IDLE], 1); // forward+special = Storm Call
+  stepN(m, [IDLE, IDLE], 80);
+  assert.ok(m.fighters[1].hp < hpBefore, `Storm Call hit (${hpBefore} -> ${m.fighters[1].hp})`);
+});
+
+test('Raijin super deals the full 240 to a stationary opponent', () => {
+  const m = createMatch('raijin', 'thor');
+  toFight(m);
+  m.fighters[0].x = 250; m.fighters[1].x = 700;
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true, heavy: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 120);
+  assert.equal(m.fighters[1].hp, 1150 - 240, `all three strikes landed (hp=${m.fighters[1].hp})`);
+});
+
+test('superSlam only hits a grounded opponent; jumping dodges it', () => {
+  const m = createMatch('thor', 'wukong');
+  toFight(m);
+  closeUp(m, 80);
+  m.fighters[0].meter = 100;
+  stepN(m, [{ special: true, heavy: true }, IDLE], 14);
+  stepN(m, [IDLE, { jump: true }], 1); // airborne before the slam's active frames
+  stepN(m, [IDLE, IDLE], 40);
+  assert.equal(m.fighters[1].hp, m.fighters[1].maxHp, 'airborne opponent dodged the slam');
+  const m2 = createMatch('thor', 'wukong');
+  toFight(m2);
+  closeUp(m2, 80);
+  m2.fighters[0].meter = 100;
+  stepN(m2, [{ special: true, heavy: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 40);
+  assert.ok(m2.fighters[1].hp < m2.fighters[1].maxHp, 'grounded opponent takes the slam');
+});
+
+test('Athena counter answers close strikes but not projectiles', () => {
+  // Close strike: counter triggers, attacker takes 100 (floored at 1 HP).
+  const m = createMatch('athena', 'raijin');
+  toFight(m);
+  closeUp(m, 60);
+  stepN(m, [{ special: true, right: true }, IDLE], 6); // forward+special = Aegis Counter
+  stepN(m, [IDLE, { light: true }], 1);
+  stepN(m, [IDLE, IDLE], 20);
+  // (Events are filtered at the start of every step, so the counter is
+  // proven by HP, not by the event queue.)
+  assert.equal(m.fighters[1].hp, 950 - 100, 'counter reply is 100 damage');
+  assert.equal(m.fighters[0].hp, m.fighters[0].maxHp, 'Athena took no damage from the countered strike');
+  // Projectile: no counter, Athena takes the bolt.
+  const m2 = createMatch('athena', 'raijin');
+  toFight(m2);
+  closeUp(m2, 100);
+  stepN(m2, [{ special: true, right: true }, { special: true }], 1);
+  stepN(m2, [IDLE, IDLE], 40);
+  assert.equal(m2.fighters[1].hp, m2.fighters[1].maxHp, 'projectile triggered no counter reply');
+  assert.ok(m2.fighters[0].hp < m2.fighters[0].maxHp, 'Athena takes the bolt');
+});
+
+test('P2 walks both ways with arena-absolute keys and fires a forward special', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  // P2 (Thor) faces left, P1 on his left. ArrowLeft must move him LEFT
+  // (toward P1), ArrowRight must move him RIGHT (away) — not inverted.
+  const x0 = m.fighters[1].x;
+  stepN(m, [IDLE, { left: true }], 20);
+  assert.ok(m.fighters[1].x < x0 - 20, `P2 left: ${x0} -> ${m.fighters[1].x}`);
+  const x1 = m.fighters[1].x;
+  stepN(m, [IDLE, { right: true }], 20);
+  assert.ok(m.fighters[1].x > x1 + 20, `P2 right: ${x1} -> ${m.fighters[1].x}`);
+  // P2 forward special: P2 faces left, so forward is the LEFT key.
+  closeUp(m, 50);
+  const hpBefore = m.fighters[0].hp;
+  stepN(m, [IDLE, { special: true, left: true }], 1);
+  stepN(m, [IDLE, IDLE], 30);
+  assert.ok(m.fighters[0].hp < hpBefore, 'P2 forward+special fired Mountain Grab');
+});
+
+test('Xaman Ek Star Call matches the design frame data (16f startup)', () => {
+  const xaman = FIGHTERS.find((f) => f.id === 'xaman');
+  assert.equal(xaman.specials[0].startup, 16);
+});
+
+test('keyboard tracker: P2 arrows are arena-absolute, super chord needs hold+tap', () => {
+  const handlers = {};
+  const fakeScene = { input: { keyboard: { on: (ev, fn) => { handlers[ev] = fn; }, addCapture: () => {} } } };
+  const tracker = createInputTracker();
+  tracker.attach(fakeScene);
+  // P2 faces left: ArrowLeft is still out.left, ArrowRight is out.right.
+  handlers.keydown({ code: 'ArrowLeft' });
+  let input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.left, true);
+  assert.equal(input.right, false);
+  tracker.endFrame();
+  handlers.keyup({ code: 'ArrowLeft' });
+  handlers.keydown({ code: 'ArrowRight' });
+  input = tracker.read(P2_KEYS, -1);
+  assert.equal(input.right, true);
+  assert.equal(input.left, false);
+  tracker.endFrame();
+  handlers.keyup({ code: 'ArrowRight' });
+  // Super chord: hold H, tap G.
+  handlers.keydown({ code: 'KeyH' });
+  tracker.read(P1_KEYS, 1);
+  tracker.endFrame();
+  handlers.keydown({ code: 'KeyG' });
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, true, 'hold-special + tap-heavy is a super chord');
+  assert.equal(input.special, false, 'held special is not an edge');
+  tracker.endFrame();
+  // ...and G alone is not a chord.
+  handlers.keyup({ code: 'KeyH' });
+  handlers.keyup({ code: 'KeyG' });
+  tracker.endFrame();
+  handlers.keydown({ code: 'KeyG' });
+  input = tracker.read(P1_KEYS, 1);
+  assert.equal(input.super, false);
+  assert.equal(input.heavy, true);
 });

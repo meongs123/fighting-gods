@@ -63,23 +63,30 @@ export class SelectScene extends Phaser.Scene {
     this.lockedNote = this.add.text(930, 286, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
     }).setOrigin(1, 0.5);
-    const lockW = 150;
+    const lockW = 176;
     const lockH = 56;
     const lx0 = 480 - (LOCK_COLS * lockW) / 2;
     const ly0 = 300;
+    // One muted water tint per locked slot + the fighter's initial, so the
+    // 15 grey busts are distinguishable at a glance.
+    const LOCK_TINTS = [0x1f3a5e, 0x0e4d6b, 0x2a2356, 0x1f7a6d, 0x3a2a5e, 0x14405e, 0x2b4a6b, 0x1e3a4a, 0x3a2a4a, 0x0e3a4a, 0x2e4a5e, 0x1a2a3a, 0x2a3a5e, 0x1f4a5e, 0x2a2a4e];
     LOCKED_FIGHTERS.forEach((f, i) => {
       const col = i % LOCK_COLS;
       const row = Math.floor(i / LOCK_COLS);
       const x = lx0 + col * lockW;
       const y = ly0 + row * lockH;
       const pg = this.add.graphics();
-      drawLockedPortrait(pg, 40);
+      drawLockedPortrait(pg, 40, LOCK_TINTS[i % LOCK_TINTS.length]);
       pg.setPosition(x + 10, y + 8);
+      this.add.text(x + 30, y + 23, f.name[0], {
+        fontFamily: 'system-ui, sans-serif', fontSize: '15px', fontStyle: '900', color: '#ffffff',
+      }).setOrigin(0.5);
       const label = this.add.text(x + 58, y + 18, f.name, {
         fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontStyle: '700', color: '#8b93a3',
       }).setOrigin(0, 0.5);
       const sub = this.add.text(x + 58, y + 36, `${f.archetype} · LOCKED`, {
         fontFamily: 'system-ui, sans-serif', fontSize: '9px', color: '#666c7d',
+        wordWrap: { width: lockW - 68 },
       }).setOrigin(0, 0.5);
       const zone = this.add.zone(x + lockW / 2, y + lockH / 2, lockW - 8, lockH - 8).setInteractive();
       zone.on('pointerdown', () => {
@@ -89,16 +96,16 @@ export class SelectScene extends Phaser.Scene {
     });
 
     // Bottom line: controls + mode + start state.
-    this.add.text(480, 486, 'P1: A/D choose · F lock in      P2: ←/→ choose · K lock in      Click a portrait to pick', {
+    this.add.text(480, 484, 'P1: A/D choose · F lock in      P2: ←/→ choose · K lock in      Click a portrait to pick', {
       fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
     }).setOrigin(0.5);
-    this.modeText = this.add.text(480, 508, '', {
+    this.modeText = this.add.text(480, 500, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#7fd4ff',
     }).setOrigin(0.5);
-    const b2p = this.add.text(330, 530, '[ 1 · 2 PLAYERS ]', {
+    const b2p = this.add.text(330, 522, '[ 1 · 2 PLAYERS ]', {
       fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffd94a',
     }).setOrigin(0.5).setInteractive();
-    const bcpu = this.add.text(630, 530, '[ 2 · VS CPU ]', {
+    const bcpu = this.add.text(630, 522, '[ 2 · VS CPU ]', {
       fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffd94a',
     }).setOrigin(0.5).setInteractive();
     b2p.on('pointerdown', () => { this.mode = '2p'; this.refresh(); });

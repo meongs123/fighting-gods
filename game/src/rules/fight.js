@@ -41,6 +41,10 @@ export function createMatch(p1Id, p2Id, mode = '2p') {
 
 function other(match, i) { return match.fighters[1 - i]; }
 
+function isSuperKind(kind) {
+  return kind === 'super' || kind === 'superStorm' || kind === 'superSlam' || kind === 'superTeleport';
+}
+
 function startAttack(f, move, kind) {
   f.attack = move; f.attackT = 0; f.attackHits = 0; f.hasHit = false;
   f.state = 'attack'; f.stateT = 0; f.vx = 0;
@@ -109,7 +113,16 @@ function fireSpecial(match, i, move) {
     const o = other(match, i);
     const count = kind === 'superStorm' ? 3 : 1;
     for (let k = 0; k < count; k += 1) {
-      match.strikes.push({ x: o.x + (k - 1) * 90, delay: (move.telegraph || 12) + k * 14, dmg: kind === 'superStorm' ? Math.round(move.dmg / 3) : move.dmg, owner: i, telegraph: true, wide: !!move.wide });
+      // A super's three strikes converge on the opponent in a tight cluster
+      // and TRACK them until they land, so a stationary opponent takes all
+      // three (the designed 240) instead of only the middle one. Dodging is
+      // by blocking or jumping, not by standing still. A single Storm Call
+      // (special) lands exactly on the opponent's position at cast time and
+      // stays fixed, dodgeable by walking away. (The old code centred a
+      // 3-strike spread even for the single strike, so it landed 90px off
+      // target and always missed a still opponent.)
+      const tracking = kind === 'superStorm';
+      match.strikes.push({ x: o.x + (tracking ? (k - 1) * 24 : 0), delay: (move.telegraph || 12) + k * 14, dmg: kind === 'superStorm' ? Math.round(move.dmg / 3) : move.dmg, owner: i, telegraph: true, wide: !!move.wide, track: tracking, offset: (k - 1) * 24 });
     }
     match.events.push({ type: 'storm', by: i });
   } else if (kind === 'stance') {
@@ -139,8 +152,14 @@ function fireSpecial(match, i, move) {
 function applyHit(match, atk, def, move, opts = {}) {
   const events = match.events;
   const unblockable = move.kind === 'grab' || opts.unblockable;
-  // Counter stance: the defender answers instead of taking the hit.
-  if (def.countering && !unblockable) {
+  // Counter stance: the defender answers INSTEAD of taking the hit — but
+  // only for close melee strikes. Projectiles, storms, traps and orbiting
+  // stars do not trigger it (they are not attacks Athena can catch on her
+  // shield), and the counter only reaches a nearby attacker.
+  // Aegis Counter can never KO: the reply is floored at 1 HP (intended — it
+  // is a punish, not a finisher).
+  const MELEE_COUNTER_KINDS = new Set(['strike', 'multihit', 'lift', 'vault', 'somersault', 'dive', 'charge', 'feint']);
+  if (def.countering && !unblockable && MELEE_COUNTER_KINDS.has(move.kind) && Math.abs(atk.x - def.x) <= 150) {
     def.countering = false; def.state = 'idle'; def.stateT = 0;
     const o = match.fighters[match.fighters.indexOf(def)];
     void o;
@@ -160,7 +179,8 @@ function applyHit(match, atk, def, move, opts = {}) {
     def.stun = Math.max(4, move.blockstun);
     def.vx = def.facing * -2.5;
     def.meter = Math.min(METER_MAX, def.meter + 2);
-    atk.meter = Math.min(METER_MAX, atk.meter + 2);
+    // A super that is blocked does not refund the attacker's meter.
+    if (!isSuperKind(move.kind)) atk.meter = Math.min(METER_MAX, atk.meter + 2);
     events.push({ type: 'block', by: match.fighters.indexOf(def), x: def.x - def.facing * 20, y: def.y - def.def.height * 0.6 });
     return 'block';
   }
@@ -184,7 +204,9 @@ function applyHit(match, atk, def, move, opts = {}) {
   if (move.knockdown || !def.onGround) { def.vy = -5; def.onGround = false; }
   if (move.launch) { def.vy = -8; def.onGround = false; def.state = 'hitstun'; }
   if (move.knockdown) { def.downT = 45; def.juggled = false; }
-  atk.meter = Math.min(METER_MAX, atk.meter + 6);
+  // Super hits never build the attacker's meter: the meter is spent, full
+  // stop (design: "meter habis setelah super").
+  if (!isSuperKind(move.kind)) atk.meter = Math.min(METER_MAX, atk.meter + 6);
   def.meter = Math.min(METER_MAX, def.meter + 4);
   match.hitStop = dmg >= 100 ? 6 : 3;
   match.shake = Math.max(match.shake, dmg >= 100 ? 8 : 4);
@@ -240,12 +262,23 @@ function resolveAttackHit(match, i) {
     }
   }
   if (m.kind === 'superSlam' || m.kind === 'superTeleport') {
-    // Supers hit anywhere in range (superSlam: the whole arena).
+    // superSlam: range comes from the move data (999 = full arena by design),
+    // never a hard-coded constant — and it only hits a grounded opponent, so
+    // jumping the shockwave dodges it.
+    if (m.kind === 'superSlam' && !o.onGround) return;
     const dist = Math.abs(o.x - f.x);
-    const reach = m.kind === 'superSlam' ? 9999 : m.range;
-    if (dist <= reach + o.def.width / 2) {
+    if (dist <= m.range + o.def.width / 2) {
       f.attackHits += 1;
-      applyHit(match, f, o, m, { unblockable: m.kind === 'superTeleport' });
+      // Conditional unblockable (design §3): Anubis's Weighing of the Heart
+      // is unblockable ONLY while the opponent is attacking; Mami Wata's
+      // Embrace is unblockable ONLY while the opponent is blocking. Any other
+      // state faces it as a normal blockable super.
+      let unblockable = false;
+      if (m.kind === 'superTeleport') {
+        unblockable = f.def.id === 'anubis' ? o.state === 'attack'
+          : f.def.id === 'mamiwata' ? !!o.blocking : false;
+      }
+      applyHit(match, f, o, m, { unblockable });
     }
     return;
   }
@@ -278,7 +311,13 @@ function stepFighter(match, i, input) {
   if (f.state === 'ko') { f.stateT += 1; return; }
   if (f.state === 'down') {
     f.stateT += 1;
-    if (f.stateT >= (f.downT || 45) && f.onGround) { f.state = 'idle'; f.stateT = 0; f.combo = 0; }
+    if (f.stateT >= (f.downT || 45) && f.onGround) {
+      f.state = 'idle'; f.stateT = 0; f.combo = 0;
+      // Wake-up invulnerability (~10f): the attacker recovers from a grab
+      // faster than the victim gets up, so without this the same grab loops
+      // forever on okizeme.
+      f.invuln = 10;
+    }
     return;
   }
   if (f.state === 'hitstun' || f.state === 'blockstun') {
@@ -318,15 +357,21 @@ function stepFighter(match, i, input) {
     f.vy = f.def.jump; f.onGround = false; f.state = 'jump';
     match.events.push({ type: 'jump', by: i });
   }
-  if (input.light) tryAttack(match, i, f.def.light, 'strike');
-  else if (input.heavy) tryAttack(match, i, f.def.heavy, 'strike');
-  else if (input.special) {
+  // Super is a chord: Special + Heavy together at full meter (input.super
+  // is set by the keyboard tracker when either key is held and the other is
+  // tapped; the rules also accept special+heavy on the same frame). A full
+  // meter NEVER locks the player out of specials — Special alone always
+  // fires a special, even at MAX. Order matters: the chord is checked
+  // before light/heavy, or the heavy half of the chord would eat the input.
+  if ((input.super || (input.special && input.heavy)) && f.meter >= METER_MAX) {
+    tryAttack(match, i, f.def.super, f.def.super.kind);
+  } else if (input.special) {
     const s = f.def.specials;
-    if (f.meter >= METER_MAX) tryAttack(match, i, f.def.super, f.def.super.kind);
-    else if (input.down) tryAttack(match, i, s[2], s[2].kind);
+    if (input.down) tryAttack(match, i, s[2], s[2].kind);
     else if (dir === toward) tryAttack(match, i, s[1], s[1].kind);
     else tryAttack(match, i, s[0], s[0].kind);
-  }
+  } else if (input.light) tryAttack(match, i, f.def.light, 'strike');
+  else if (input.heavy) tryAttack(match, i, f.def.heavy, 'strike');
 }
 
 function stepProjectiles(match) {
@@ -370,6 +415,12 @@ function stepProjectiles(match) {
 
 function stepStrikes(match) {
   for (const s of match.strikes) {
+    // Tracking super strikes follow the victim (plus their fixed offset)
+    // until they land; single Storm Calls stay where they were cast.
+    if (s.track) {
+      const t = match.fighters[1 - s.owner];
+      if (t.state !== 'ko') s.x = t.x + (s.offset || 0);
+    }
     s.delay -= 1;
     if (s.delay === 12) match.events.push({ type: 'telegraph', x: s.x });
     if (s.delay <= 0 && !s.fired) {
@@ -524,7 +575,7 @@ export function cpuInput(match, me, rng = Math.random) {
   const input = { left: false, right: false, jump: false, block: false, light: false, heavy: false, special: false, down: false };
   if (match.phase !== 'fight' || f.state === 'attack' || f.state === 'hitstun' || f.state === 'blockstun') return input;
   if (o.state === 'attack' && dist < 140 && rng() < 0.4) { input.block = true; return input; }
-  if (f.meter >= METER_MAX && dist < 200 && rng() < 0.5) { input.special = true; return input; }
+  if (f.meter >= METER_MAX && dist < 200 && rng() < 0.5) { input.special = true; input.heavy = true; input.super = true; return input; }
   if (dist > 170) { input[toward] = true; if (rng() < 0.06) input.jump = true; return input; }
   if (dist > 90 && rng() < 0.2) { input.special = true; return input; }
   if (rng() < 0.55) input.light = true;
