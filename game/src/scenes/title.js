@@ -104,7 +104,7 @@ export class TitleScene extends Phaser.Scene {
     }
 
     // ---- Title & subtitle, high contrast.
-    this.add.text(CX, 44, 'FIGHTING GODS', {
+    this.add.text(CX, 44, 'IMMORTAL DUEL', {
       fontFamily: FONT, fontSize: '56px', fontStyle: '900', color: '#ffd94a',
     }).setOrigin(0.5).setStroke('#3a0a0a', 10).setShadow(0, 5, '#7a4d00', 4, true, true);
     this.add.text(CX, 88, 'DEWA-DEWA MITOS BERTARUNG · TWO PLAYERS · ONE KEYBOARD', {
