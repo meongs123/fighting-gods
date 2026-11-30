@@ -1,6 +1,6 @@
 // FIGHTING GODS — title screen (rev6, Kingsfall-style arcade layout).
 // One scene, one job: show the game, its heroes, and the way in.
-// Layout: big gold logo top-centre, Wukong (gold fire) vs Raijin (blue
+// Layout: big gold logo top-centre, Wukong (gold fire) vs Thor (blue
 // lightning) hero busts left/right, a vertical arcade menu in the centre,
 // the 12-god portrait row + shortcut footer at the bottom. The long control
 // text lives in the HOW TO PLAY overlay so the title stays clean.
@@ -40,11 +40,13 @@ export class TitleScene extends Phaser.Scene {
     this.tweens.add({ targets: glow, alpha: 0.6, duration: 1400, yoyo: true, repeat: -1 });
 
     // ---- Hero dual-god composition: reuse the existing busts at large size.
+    // REV7 lock (14:48 WIB): Wukong vs THOR — heavy mould showcase, high
+    // contrast (gold fire vs steel blue), not Wukong vs Raijin anymore.
     const wukong = FIGHTERS.find((f) => f.id === 'wukong') || FIGHTERS[0];
-    const raijin = FIGHTERS.find((f) => f.id === 'raijin') || FIGHTERS[1];
+    const thor = FIGHTERS.find((f) => f.id === 'thor') || FIGHTERS[1];
     const HERO = 180;
     const HY = 150;
-    // Gold fire aura behind Wukong, blue lightning aura behind Raijin.
+    // Gold fire aura behind Wukong, blue lightning aura behind Thor.
     const aura = this.add.graphics();
     const auraRing = (cx, color) => {
       for (let k = 4; k >= 1; k -= 1) {
@@ -63,9 +65,9 @@ export class TitleScene extends Phaser.Scene {
     drawPortrait(hgL, wukong, HERO);
     hgL.setPosition(30, HY);
     const hgR = this.add.graphics();
-    drawPortrait(hgR, raijin, HERO);
+    drawPortrait(hgR, thor, HERO);
     hgR.setPosition(930, HY);
-    hgR.setScale(-1, 1); // Raijin faces left, toward Wukong
+    hgR.setScale(-1, 1); // Thor faces left, toward Wukong
     this.heroG = [hgL, hgR];
     this.heroG.forEach((hg, i) => {
       this.tweens.add({ targets: hg, y: HY + (i === 0 ? 5 : -5), duration: 1600 + i * 300, yoyo: true, repeat: -1 });
@@ -78,10 +80,10 @@ export class TitleScene extends Phaser.Scene {
     this.add.text(120, 366, 'the Stone Monkey King', {
       fontFamily: FONT, fontSize: '12px', fontStyle: '700', color: '#ffe9a8',
     }).setOrigin(0.5).setStroke('#1c1430', 4);
-    this.add.text(840, 340, 'RAIJIN', {
+    this.add.text(840, 340, 'THOR', {
       fontFamily: FONT, fontSize: '22px', fontStyle: '900', color: '#7fd4ff',
     }).setOrigin(0.5).setStroke('#1c1430', 6);
-    this.add.text(840, 366, 'Drummer of the Storm', {
+    this.add.text(840, 366, 'Breaker of Mountains', {
       fontFamily: FONT, fontSize: '12px', fontStyle: '700', color: '#bfe6ff',
     }).setOrigin(0.5).setStroke('#1c1430', 4);
 
