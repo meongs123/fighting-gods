@@ -64,7 +64,14 @@ export function createAudio() {
     get muted() { return muted; },
     toggleMute() { muted = !muted; return muted; },
     hit(big) { noise(0.09, big ? 0.5 : 0.3, big ? 900 : 1600); tone(big ? 90 : 140, 0.1, 'square', 0.25, 50); },
-    block() { tone(320, 0.07, 'square', 0.16, 220); noise(0.05, 0.12, 3000); },
+    // Block: a firm metallic CLANG — two detuned high partials + a bright
+    // noise snap — so a successful block is unmistakable by ear.
+    block() {
+      tone(1244, 0.09, 'triangle', 0.22, 880);
+      tone(1866, 0.06, 'square', 0.1, 1200);
+      tone(320, 0.07, 'square', 0.14, 220);
+      noise(0.05, 0.2, 5200);
+    },
     jump() { tone(220, 0.12, 'sine', 0.14, 440); },
     whiff() { noise(0.06, 0.1, 2400); },
     super() { tone(70, 0.5, 'sawtooth', 0.3, 700); noise(0.4, 0.25, 800); tone(880, 0.4, 'sine', 0.12, 1760); },

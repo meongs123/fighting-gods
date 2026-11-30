@@ -6,9 +6,14 @@ import { TitleScene } from './scenes/title.js';
 import { SelectScene } from './scenes/select.js';
 import { FightScene } from './scenes/fight.js';
 import { createAudio } from './audio.js';
+import { isValidMapId } from './stage.js';
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
+// ?map=<id> stages that map for screenshots/QA (sky-palace | volcano |
+// storm-ocean); anything else falls back to a random map in the fight scene.
+const mapParam = params.get('map');
+const mapId = isValidMapId(mapParam) ? mapParam : undefined;
 
 const audio = createAudio();
 
@@ -18,6 +23,9 @@ const config = {
   width: 960,
   height: 540,
   pixelArt: true,
+  // resolution 1: A/B 30 Nov — resolution 2 dropped live FPS to 40-51
+  // (headless Chromium, 1.5 CPU); 1 holds a steady 60 on all 3 maps.
+  resolution: 1,
   backgroundColor: '#1c1430',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   // Screenshot staging starts straight in the target scene: the title scene
@@ -30,5 +38,5 @@ game.audio = audio;
 window.game = game;
 
 if (shot === 'fight' || shot === 'ko') {
-  game.scene.start('fight', { p1Id: 'wukong', p2Id: 'thor', mode: '2p', shot });
+  game.scene.start('fight', { p1Id: 'wukong', p2Id: 'thor', mode: '2p', shot, mapId });
 }
