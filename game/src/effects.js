@@ -64,23 +64,25 @@ export function drawWeaponTrail(fx, f, time) {
   const tipX = f.x + f.facing * (20 + reach);
   const tipY = hy - 18 - t * 10;
   // 3 ghost slashes trailing the strike, older = fainter + shorter.
+  // KOF-polish: strokes thickened (5→8 outer, 2→3 inner) + brighter core
+  // so the slash arc reads at a glance in a still, not just in motion.
   for (let k = 0; k < 3; k += 1) {
     const lag = k * 0.12;
     const p = Math.max(0, t - lag);
     const px = hx + (tipX - hx) * p;
     const py = hy + (tipY - hy) * p;
     const w = (1 - k * 0.28) * (active ? 1 : 0.7);
-    fx.lineStyle(Math.max(1, 5 * w), k === 0 ? 0xffffff : 0xffd94a, alpha * (1 - k * 0.3));
+    fx.lineStyle(Math.max(1, 8 * w), k === 0 ? 0xffffff : 0xffd94a, alpha * (1 - k * 0.3));
     fx.lineBetween(hx, hy + k * 4, px, py + k * 4);
-    fx.lineStyle(Math.max(1, 2 * w), 0xfff6a8, alpha * 0.7 * (1 - k * 0.3));
+    fx.lineStyle(Math.max(1, 3 * w), 0xfff6a8, alpha * 0.7 * (1 - k * 0.3));
     fx.lineBetween(hx, hy - 8 + k * 4, px, py - 8 + k * 4);
   }
   // Impact glint at the tip on active frames.
   if (active) {
     fx.fillStyle(0xffffff, 0.9);
-    fx.fillCircle(tipX, tipY, 4);
+    fx.fillCircle(tipX, tipY, 6);
     fx.fillStyle(0xffd94a, 0.8);
-    fx.fillCircle(tipX, tipY, 7);
+    fx.fillCircle(tipX, tipY, 10);
     void time;
   }
 }
@@ -90,17 +92,17 @@ export function drawWeaponTrail(fx, f, time) {
 export function drawHitSpark(fx, s) {
   const a = 1 - s.t / s.life;
   const r = 6 + s.t * (s.big ? 2.6 : 1.5);
-  // Glow ring, expanding.
-  fx.lineStyle(s.big ? 4 : 3, s.color, a * 0.9);
+  // Glow ring, expanding. KOF-polish: thicker + brighter (4→6 big, 3→4).
+  fx.lineStyle(s.big ? 6 : 4, s.color, a * 0.9);
   fx.strokeCircle(s.x, s.y, r * 0.9);
   // Second, faster outer ring on big hits (A2: hit burst reads harder).
   if (s.big) {
-    fx.lineStyle(2, 0xffffff, a * 0.7);
+    fx.lineStyle(3, 0xffffff, a * 0.7);
     fx.strokeCircle(s.x, s.y, r * 1.5);
   }
   // Multi-ray star: 8 rays for a big hit, 6 otherwise.
   const rays = s.big ? 8 : 6;
-  fx.lineStyle(s.big ? 4 : 3, s.color, a);
+  fx.lineStyle(s.big ? 6 : 4, s.color, a);
   for (let k = 0; k < rays; k += 1) {
     const ang = (k / rays) * Math.PI * 2 + s.t * 0.2;
     const len = r * (k % 2 === 0 ? 1.15 : 0.8);
@@ -115,13 +117,13 @@ export function drawHitSpark(fx, s) {
     const dx = s.x + Math.cos(ang) * d;
     const dy = s.y + Math.sin(ang) * d + s.t * s.t * 0.06; // slight gravity
     fx.fillStyle(k % 2 === 0 ? s.color : 0xffffff, a);
-    fx.fillCircle(dx, dy, 2.5);
+    fx.fillCircle(dx, dy, 3.5);
   }
-  // White-hot core.
+  // White-hot core. KOF-polish: bigger core (6→8 big, 4→5).
   fx.fillStyle(0xffffff, a);
-  fx.fillCircle(s.x, s.y, s.big ? 6 : 4);
+  fx.fillCircle(s.x, s.y, s.big ? 8 : 5);
   fx.fillStyle(s.color, a * 0.7);
-  fx.fillCircle(s.x, s.y, s.big ? 3 : 2);
+  fx.fillCircle(s.x, s.y, s.big ? 4 : 3);
 }
 
 // ---- block spark: sharper blue cross + arc + bursting blue debris ----
@@ -218,11 +220,18 @@ export function spawnComicPop(scene, x, y, text, opts = {}) {
   }).setOrigin(0.5).setStroke('#1c1430', 12).setDepth(50);
   pop.setShadow(0, 4, '#000000', 6, true, true);
   pop.setRotation(-0.07);
-  pop.setScale(0.4);
   // Keep the whole line on screen: clamp x by the measured half-width —
   // a long "10 COMBO!" at the wall would otherwise clip at the edge.
   const halfW = pop.width / 2;
   pop.setX(Math.max(halfW + 6, Math.min(ARENA.width - halfW - 6, x)));
+  // Frozen stills (opts.frozen): no pop-in, no float/fade — the pop is a
+  // static stamp at full size, like the sparks frozen mid-bloom. A pop
+  // created in create() with tweens killed mid-flight renders clipped in
+  // this scene (verified 30 Nov: its canvas is complete but the frame
+  // shows only a middle band); spawning it static, on the first update
+  // like the live path does, renders it whole.
+  if (opts.frozen) return pop;
+  pop.setScale(0.4);
   if (!scene.tweens) {
     if (scene.time) scene.time.delayedCall(850, () => { pop.destroy(); if (opts.onDone) opts.onDone(); });
     return pop;
@@ -280,24 +289,26 @@ export function drawEnergyColumn(fx, c) {
   const h = (ARENA.groundY - 0) * (0.25 + 0.75 * Math.min(1, p * 1.6));
   const top = ARENA.groundY - h;
   const wob = Math.sin(c.t * 0.9) * 3;
+  // KOF-polish: wider + brighter beam (68→92 outer, 36→48 mid, 14→20 core).
   fx.fillStyle(0xffd94a, 0.28 * a);
-  fx.fillRect(c.x - 34 + wob, top, 68, h);
+  fx.fillRect(c.x - 46 + wob, top, 92, h);
   fx.fillStyle(0xfff6a8, 0.5 * a);
-  fx.fillRect(c.x - 18 + wob, top, 36, h);
+  fx.fillRect(c.x - 24 + wob, top, 48, h);
   fx.fillStyle(0xffffff, 0.85 * a);
-  fx.fillRect(c.x - 7 + wob, top, 14, h);
+  fx.fillRect(c.x - 10 + wob, top, 20, h);
   // Base flare where the column meets the ground.
   fx.fillStyle(0xffe9a8, 0.7 * a);
-  fx.fillEllipse(c.x, ARENA.groundY - 4, 90, 16);
+  fx.fillEllipse(c.x, ARENA.groundY - 4, 120, 20);
 }
 
 export function drawGroundWave(fx, w) {
   const p = Math.min(1, w.t / w.life);
   const a = 1 - p;
   const rx = 24 + p * 190;
-  fx.lineStyle(5, 0x9fe8ff, a * 0.9);
+  // KOF-polish: thicker wave rings (5→7 outer, 3→4 inner).
+  fx.lineStyle(7, 0x9fe8ff, a * 0.9);
   fx.strokeEllipse(w.x, ARENA.groundY - 2, rx * 2, 26);
-  fx.lineStyle(3, 0xffffff, a * 0.8);
+  fx.lineStyle(4, 0xffffff, a * 0.8);
   fx.strokeEllipse(w.x, ARENA.groundY - 2, rx * 1.6, 18);
 }
 

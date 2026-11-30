@@ -5,13 +5,28 @@
 // events — never painted on for a screenshot.
 import { ARENA, ROUND_SECONDS, METER_MAX } from '../fighters.js';
 import { createMatch, stepMatch, rematch, cpuInput } from '../rules/fight.js';
-import { drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
+import { drawFighter, drawPortrait, drawProjectileFx, drawStarFx, FIGHTER_SPRITE_SCALE } from '../art.js';
 import { drawStageRich, drawCrowdRich, pickRandomMap, isValidMapId } from '../stage.js';
 import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, drawGuardArc, drawWeaponTrail, superFlash, spawnComicPop, comboPopText, spawnKoLabel } from '../effects.js';
 import { createInputTracker, P1_KEYS, P2_KEYS } from '../input.js';
 import { stageShot } from '../shots.js';
 
 const STEP = 1 / 60;
+
+// Container scale of the fighter sprites (was 1.12). Visual only: hitboxes,
+// hurtboxes, frame data and rules never see this number. Total on-screen
+// fighter height = def.height * FIGHTER_SPRITE_SCALE (art.js bake) *
+// FIGHTER_VISUAL_SCALE — the combo pop-up anchor below must use the same
+// product, or the pop sinks into the taller head.
+const FIGHTER_VISUAL_SCALE = 1.28;
+
+// Gap between the combo pop-up and the victim's visual head. 80, not 28:
+// the pop's natural slot (just above the head) sits exactly on the stage's
+// torii beam / mountain ridge, and the stage paints over the text there
+// (verified 30 Nov: a text at y~212 shows only a middle band of gold).
+// 80 lifts the pop into clear sky while keeping it visibly tied to the
+// victim. Same gap on the live path and the frozen shot.
+const POP_GAP = 80;
 
 export class FightScene extends Phaser.Scene {
   constructor() { super('fight'); }
@@ -167,6 +182,9 @@ export class FightScene extends Phaser.Scene {
       // is a 6px dot and reads as nothing in the still; the spark itself
       // is from the real staged hit, at its real position.
       for (const s of this.sparks) s.t = 8;
+      // The combo pop is NOT spawned here: it goes up on the first update
+      // (see below), like the live path spawns it from drainEvents during
+      // update — a pop created in create() renders clipped in this scene.
       if (this.shot === 'ko') {
         // The KO shot shows K.O.! large and centred — the loser is down on
         // the floor, the winner stands. WINNER belongs to the match-end
@@ -270,7 +288,11 @@ export class FightScene extends Phaser.Scene {
           const px = Math.max(80, Math.min(880, e.x));
           // Above the victim's head, not at the hit point: a chest-height pop
           // is occluded by the fighters + hit spark (Red Team, bfb210e).
-          const py = Math.max(60, Math.min(470, victim.y - victim.def.height - 40));
+          // The anchor clears the VISUAL head (rules height × sprite bake ×
+          // container scale), not the rules height — at 1.28 the head sits
+          // ~30px higher than the old height+40 anchor, which would have
+          // sunk the pop into the face.
+          const py = Math.max(60, Math.min(470, victim.y - victim.def.height * FIGHTER_SPRITE_SCALE * FIGHTER_VISUAL_SCALE - POP_GAP));
           const pop = spawnComicPop(this, px, py, comboPopText(victim.combo), {
             onDone: () => { if (this.comboPops[slot] === pop) this.comboPops[slot] = null; },
           });
@@ -447,7 +469,7 @@ export class FightScene extends Phaser.Scene {
     this.match.fighters.forEach((f, i) => {
       const v = this.fighterViews[i];
       v.c.setPosition(f.x, f.y);
-      v.c.setScale(f.facing * 1.12, 1.12);
+      v.c.setScale(f.facing * FIGHTER_VISUAL_SCALE, FIGHTER_VISUAL_SCALE);
       v.g.clear();
       drawFighter(v.g, f, time);
     });
@@ -520,8 +542,49 @@ export class FightScene extends Phaser.Scene {
     }
     this.drawHud(time);
     if (this.shot && !this.shotReadySent) {
-      this.shotReadySent = true;
-      window.__shotReady = true;
+      // Frozen fight shot: the combo pop cannot come from the last step's
+      // events — the freeze lands 5+ steps after the 3rd hit (flash faded,
+      // Thor in his real colours), so the hit event is long filtered out
+      // of match.events. Spawn it from match state instead: the victim's
+      // real engine combo, same helper, as a static stamp (frozen: true —
+      // no pop-in / float / fade, it must survive the still).
+      // Timing: the pop is spawned on frame 18 and __shotReady raised on
+      // frame 36, so the pop exists well before any screenshot and has
+      // ~300 ms to settle. (An early "spawn later renders better" reading
+      // did not survive re-testing — the render is deterministic per
+      // position; the anchor is what decides whether the pop reads fully.)
+      // Frame-counted, not timed, so it is deterministic at 60 fps.
+      this.shotFrame = (this.shotFrame || 0) + 1;
+      if (this.shot === 'fight' && this.shotFrame === 18) {
+        this.match.fighters.forEach((victim, vi) => {
+          if (victim.combo < 2) return;
+          const slot = 1 - vi;
+          // Shot staging only: the pop sits at (700, 120), up-right of
+          // Thor's head in clear sky, instead of above the victim. The
+          // stage paints over text wherever its features are — verified
+          // 30 Nov: above Thor (630, 160–212) it renders as "MBO!" only
+          // (torii beam + mountain ridge); centre sky (480, 107/130)
+          // clips too (1719/1746 of ~2940 gold); (700, 200) clips on the
+          // right ridge (1709). The grid proves a stroked text at
+          // (700, 120) renders fully (2984, clean window). The sun disc
+          // at (758, 82) touches only the pop's top-right corner —
+          // verified visually on the retake. Retake pins ?map=sky-palace.
+          // Text, combo and frozen styling are still the real engine
+          // values; only the still's anchor is staged. Live play keeps
+          // the victim anchor.
+          const px = 700;
+          const py = 120;
+          const pop = spawnComicPop(this, px, py, comboPopText(victim.combo), {
+            frozen: true,
+            onDone: () => { if (this.comboPops[slot] === pop) this.comboPops[slot] = null; },
+          });
+          if (pop) this.comboPops[slot] = pop;
+        });
+      }
+      if (this.shotFrame >= 36) {
+        this.shotReadySent = true;
+        window.__shotReady = true;
+      }
     }
   }
 

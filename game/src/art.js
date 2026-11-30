@@ -112,6 +112,11 @@ export function drawCrowd(g, excitement, time) {
 // Back-layer silhouette extras: drawn BEFORE the body so the torso overlaps
 // their roots. Each fighter gets one big, far-readable shape.
 // Units: u = half body-width (x), h fractions (y), R = s*10 (radii).
+// Visual scale baked into every fighter sprite (container units): the
+// sprite grid is drawn def.height * FIGHTER_SPRITE_SCALE tall, and the
+// fight scene multiplies it by the container scale. Exported so the scene
+// can anchor the combo pop-up above the VISUAL head, not the rules height.
+export const FIGHTER_SPRITE_SCALE = 1.18;
 // ---- fighter: baked pixel sprite (see pixelbaker.js) ----
 // Same contract as before: origin at the fighter's feet, facing right,
 // internal ~1.18x visual scale (hitboxes untouched — they live in rules/).
@@ -119,7 +124,7 @@ export function drawCrowd(g, excitement, time) {
 // painted first as a faint accent-tinted afterimage behind the body.
 export function drawFighter(g, f, time) {
   const def = f.def;
-  const K = 1.18; // internal visual scale only; hitbox data untouched
+  const K = FIGHTER_SPRITE_SCALE; // internal visual scale only; hitbox data untouched
   const h = def.height * K;
   const px = h / GRID_H; // one grid cell, in container units
   const baked = bakeFighter(def, f, time);
