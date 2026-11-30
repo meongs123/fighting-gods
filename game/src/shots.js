@@ -8,6 +8,7 @@
 // ?shot=fight  — mid-fight: Wukong's Staff Whirl connecting, first active frame.
 // ?shot=ko    — the match is over: K.O. + winner splash on screen.
 import { stepMatch } from './rules/fight.js';
+import { METER_MAX } from './fighters.js';
 
 const IDLE = {};
 
@@ -50,12 +51,33 @@ export function stageShot(name, match) {
     return match;
   }
   // 'fight': a real mid-round frame, not a posed idle. First a scripted
-  // brawl (real HP/meter damage), then re-centre the pair on the stage,
-  // drive Wukong into Staff Whirl range with walk inputs and freeze on the
-  // FIRST ACTIVE FRAME of the whirl, while the hit is landing — attacker
-  // mid-swing, defender in hitstun, spark from the real hit event. No
-  // teleporting to idle, no hand-edited HP/meter, no painted-on spark.
+  // brawl (real HP/meter damage) — then a meter top-up — then re-centre
+  // the pair on the stage, drive Wukong into Staff Whirl range with walk
+  // inputs, fire the Staff Whirl, step through BOTH of its hits
+  // (victim.combo >= 2, the multihit's second hit), then keep stepping
+  // until the hit flash has faded (victim out of the white-tint window:
+  // hitstun stateT >= 5, combo still 2) and freeze there: Thor in his
+  // real colours, meter full, mid-fight timer. No teleporting to idle,
+  // no hand-edited HP/meter, no painted-on spark.
+  // NOTE (FIX7): match.events only ever holds the LAST step's events —
+  // stepMatch filters them each step — so freezing past the hit step
+  // means drainEvents sees no hit event on this frame: no comic pop, no
+  // hit spark. The pop/spark can only return if the freeze lands on a
+  // hit step (which re-whitens Thor) or the scene spawns them from match
+  // state instead of last-step events (scene change, out of scope here).
   runScripted(match, 300);
+  if (match.phase !== 'fight') return match;
+  // Meter top-up: P1 keeps attacking while P2 holds block. Blocked hits
+  // still build P1's meter (+2 each, real rules) but deal NO damage —
+  // a straight "brawl until meter 100" KO's Thor first (Wukong deals
+  // ~1100 dmg per 100 meter, Thor has 1150 HP), so the top-up is what
+  // gets the SUPER lamp lit with Thor still standing. Scripted inputs
+  // only; the meter value is whatever the rules produced.
+  let topUp = 0;
+  while (match.fighters[0].meter < METER_MAX && match.phase === 'fight' && topUp < 3000) {
+    stepMatch(match, [scriptedInput(match, 0), { block: true }]);
+    topUp += 1;
+  }
   if (match.phase !== 'fight') return match;
   const p1 = match.fighters[0];
   const p2 = match.fighters[1];
@@ -78,11 +100,17 @@ export function stageShot(name, match) {
   // Forward + special = Staff Whirl (specials[1]).
   const toward = p2.x > p1.x ? 'right' : 'left';
   stepMatch(match, [{ special: true, [toward]: true }, IDLE]);
-  // Step until the whirl's first active frame — the hit resolves on that
-  // very step, so the frozen frame shows the real connecting hit.
-  for (let i = 0; i < 40 && match.phase === 'fight'; i += 1) {
-    if (p1.attack && p1.attackT >= p1.attack.startup) break;
-    if (!p1.attack) break;
+  // Step through the whirl until BOTH hits have landed (victim.combo >= 2),
+  // then keep stepping (IDLE inputs) until the hit flash has faded: the
+  // victim is out of the white-tint window (hitstun stateT >= 5) while
+  // still in hitstun, so the combo still reads 2. Freeze there.
+  // The trigger's Special is CHORD-HELD up to 3 steps at full meter, so
+  // p1.attack is still null for the first few steps — only give up on a
+  // missing/whiffed whirl after that hold has had time to elapse.
+  const victim = match.fighters[1];
+  for (let i = 0; i < 120 && match.phase === 'fight'; i += 1) {
+    if (victim.combo >= 2 && victim.state === 'hitstun' && victim.stateT >= 5) break;
+    if (!p1.attack && !p1.buffer && i > 10) break;
     stepMatch(match, [IDLE, IDLE]);
   }
   return match;

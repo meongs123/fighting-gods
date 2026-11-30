@@ -780,6 +780,16 @@ export function bakePortrait(def, selected = false) {
     g.rect(14 - hr - 2, 8, 3, 12, hair, false);
     g.rect(14 + hr - 1, 8, 3, 12, hair, false);
   }
+  // FIX7 (portrait-only): Kanaloa's shoulder shell redrawn AFTER shoulders
+  // + head. silhouetteExtras() runs before them (back layer), so its shell
+  // ell(13, Y(26)) lands dead-centre of the bust and is buried entirely
+  // under the head disc + shoulders rect (portrait E14 was 0 px vs 53 in
+  // the sprite). Redrawn here on the left shoulder, with the same teal
+  // groove the sprite's shell carries. Sprite path untouched.
+  if (sil === 'kanaloa') {
+    g.ell(8, 20, 4, 5, E2);
+    g.line(5, 20, 11, 20, 1, E1, false);
+  }
   // Eyes + brows + mouth (positions follow the mould head radius).
   const eyeX1 = 14 - hr + 2, eyeX2 = 14 + hr - 5;
   for (const ex of [eyeX1, eyeX2]) {
