@@ -23,7 +23,14 @@ function shade(hex, f) {
 
 const OUTLINE = 0x14101c; // near-black contour used on every body part
 
+// PIXEL-SPRITE pass (branch kof-pixel-sprites): River City Ransom / Double
+// Dragon style — chibi brawlers ~3 heads tall, thick 2px black outline on
+// every limb, weapon and clothing mass, hard-edged cel shading (base +
+// shadow + highlight). Outline is drawn as a slightly fatter dark pass
+// underneath each stroke/fill so the silhouette reads against the arena.
 function limb(g, x1, y1, x2, y2, w, color) {
+  g.lineStyle(w + 4, OUTLINE, 1); // 2px black outline each side
+  g.lineBetween(x1, y1, x2, y2);
   g.lineStyle(w, color, 1);
   g.lineBetween(x1, y1, x2, y2);
 }
@@ -32,16 +39,25 @@ function limb(g, x1, y1, x2, y2, w, color) {
 function armSeg(g, sx, sy, ex, ey, hx, hy, w, color) {
   limb(g, sx, sy, ex, ey, w, color);
   limb(g, ex, ey, hx, hy, w * 0.85, color);
+  // Hard cel highlight along the top of the forearm.
+  g.lineStyle(Math.max(2, w * 0.3), shade(color, 1.45), 0.9);
+  g.lineBetween(ex, ey - w * 0.32, hx, hy - w * 0.3);
+  g.fillStyle(OUTLINE, 1); // outlined fist / palm
+  g.fillCircle(hx, hy, w * 0.55 + 2);
   g.fillStyle(color, 1);
-  g.fillCircle(hx, hy, w * 0.55); // fist / palm
+  g.fillCircle(hx, hy, w * 0.55);
 }
 
 // Two-segment leg: hip -> knee -> foot, then a boot.
 function legSeg(g, hx, hy, kx, ky, fx, fy, w, color, boot) {
   limb(g, hx, hy, kx, ky, w, color);
   limb(g, kx, ky, fx, fy, w * 0.85, color);
+  g.fillStyle(OUTLINE, 1); // outlined boot
+  g.fillEllipse(fx + 2, fy - 2, w * 1.5 + 4, w * 0.8 + 4);
   g.fillStyle(boot, 1);
   g.fillEllipse(fx + 2, fy - 2, w * 1.5, w * 0.8);
+  g.fillStyle(shade(boot, 1.6), 0.9); // boot shine
+  g.fillEllipse(fx + 1, fy - 4, w * 0.7, w * 0.28);
 }
 
 // ---- stage: Temple of the Pantheon, three parallax layers + floor ----
@@ -177,6 +193,9 @@ function silhouetteExtras(g, def, s, h, pose) {
       g.fillTriangle(-u * 0.3, -h * 0.68, -u * 1.45, -h * 0.82, -u * 0.45, -h * 0.36);
       g.fillStyle(second, 1);
       g.fillTriangle(-u * 0.28, -h * 0.62, -u * 1.15, -h * 0.62, -u * 0.42, -h * 0.32);
+      g.lineStyle(2, OUTLINE, 0.95); // thick black wing outline
+      g.strokeTriangle(-u * 0.3, -h * 0.74, -u * 1.7, -h * 1.0, -u * 0.5, -h * 0.4);
+      g.strokeTriangle(-u * 0.3, -h * 0.68, -u * 1.45, -h * 0.82, -u * 0.45, -h * 0.36);
       g.lineStyle(2, OUTLINE, 0.7); // feather separations
       g.lineBetween(-u * 0.85, -h * 0.82, -u * 0.6, -h * 0.5);
       g.lineBetween(-u * 1.1, -h * 0.78, -u * 0.75, -h * 0.44);
@@ -262,30 +281,31 @@ function silhouetteExtras(g, def, s, h, pose) {
 
 
 // Face: one eye (front, looking toward the opponent), brow, mouth.
+// Scaled for the chibi head (headR ~ s*19): big arcade eyes.
 // ko=true draws X eyes; closed=true draws shut eyes (downed / KO).
 function drawFace(g, cx, cy, s, skin, ko, closed, lean) {
-  const ex = cx + s * 4.5 + lean * 0.3;
-  const ey = cy - s * 1.5;
+  const ex = cx + s * 6 + lean * 0.3;
+  const ey = cy - s * 2;
   if (ko) {
     g.lineStyle(2, OUTLINE, 1);
-    g.lineBetween(ex - 3, ey - 3, ex + 3, ey + 3);
-    g.lineBetween(ex + 3, ey - 3, ex - 3, ey + 3);
+    g.lineBetween(ex - 4, ey - 4, ex + 4, ey + 4);
+    g.lineBetween(ex + 4, ey - 4, ex - 4, ey + 4);
   } else if (closed) {
     g.lineStyle(2, OUTLINE, 1);
-    g.lineBetween(ex - 4, ey, ex + 4, ey);
+    g.lineBetween(ex - 5, ey, ex + 5, ey);
   } else {
     g.fillStyle(0xffffff, 1);
-    g.fillEllipse(ex, ey, s * 7, s * 4.5);
+    g.fillEllipse(ex, ey, s * 9.5, s * 6);
     g.fillStyle(OUTLINE, 1);
-    g.fillCircle(ex + s * 1.8, ey, s * 2);
+    g.fillCircle(ex + s * 2.4, ey, s * 2.6);
     g.fillStyle(0xffffff, 1);
-    g.fillCircle(ex + s * 2.6, ey - s * 0.8, s * 0.8);
+    g.fillCircle(ex + s * 3.4, ey - s * 1, s * 1);
     g.lineStyle(2, OUTLINE, 1); // determined brow
-    g.lineBetween(ex - s * 3.5, ey - s * 4.5, ex + s * 4, ey - s * 3.2);
+    g.lineBetween(ex - s * 4.5, ey - s * 6, ex + s * 5, ey - s * 4.2);
   }
   if (!ko) { // mouth: small grim line (open when KO'd)
     g.lineStyle(2, OUTLINE, 1);
-    g.lineBetween(cx + s * 2, cy + s * 5.5, cx + s * 7, cy + s * 5.5);
+    g.lineBetween(cx + s * 3, cy + s * 7, cx + s * 9.5, cy + s * 7);
   }
   void skin;
 }
@@ -338,6 +358,13 @@ export function drawFighter(g, f, time) {
   let ghost = false;     // dash / teleport afterimage
   let castGlow = false;  // projectile / storm hand glow
 
+  // Chibi guard stance (idle): knees bent, fists up at chin/chest, body
+  // slightly sideways — the RCR brawler ready pose, not a flat stand.
+  if (idle) {
+    crouch = 0.94; lean = 4;
+    armReach = 0.28; armLift = -s * 14;
+    legF = s * 12; legB = -s * 12;
+  }
   if (st === 'walk') {
     const ph = f.walkPhase;
     legF = Math.sin(ph) * s * 9;
@@ -501,10 +528,13 @@ export function drawFighter(g, f, time) {
     }
   }
 
-  const hipY = -h * 0.52 * crouch + bob;
-  const headY = -h * 0.88 * crouch + bob;
-  const shoulderY = -h * 0.68 * crouch + bob;
-  const chestW = w * 0.64 * chest * shoulderF;
+  // CHIBI proportions (kof-pixel-sprites): same h/w bounding box as before
+  // (hitboxes untouched), redistributed — big head (~3 heads tall overall),
+  // short stocky torso, short bent legs. Head top stays inside -h.
+  const hipY = -h * 0.46 * crouch + bob;
+  const headY = -h * 0.78 * crouch + bob;
+  const shoulderY = -h * 0.62 * crouch + bob;
+  const chestW = w * 0.72 * chest * shoulderF;
 
   // ---- down / KO: lying flat, X eyes, dust, dropped weapon ----
   // Only once the body has LANDED: an airborne downed fighter is drawn by
@@ -533,9 +563,9 @@ export function drawFighter(g, f, time) {
     g.fillEllipse(-w * 1.28, -s * 5, s * 10, s * 5);
     // Head to the side, X eyes when KO'd, shut eyes when merely down.
     g.fillStyle(OUTLINE, 1);
-    g.fillCircle(w * 0.8, -s * 6, s * 12.5);
+    g.fillCircle(w * 0.8, -s * 6, s * 21.5);
     g.fillStyle(skinC, 1);
-    g.fillCircle(w * 0.8, -s * 6, s * 11);
+    g.fillCircle(w * 0.8, -s * 6, s * 19);
     drawFace(g, w * 0.8, -s * 6, s, skinC, ko, !ko, 0);
     // One arm flung up, the other outstretched along the floor.
     limb(g, w * 0.3, -s * 8, w * 0.55, -s * 26, s * 7 * limbW, skinC);
@@ -582,8 +612,9 @@ export function drawFighter(g, f, time) {
 
   // ---- legs (two-segment, walk cycle / tuck / lunge) ----
   const hipX = lean * 0.35;
-  legSeg(g, hipX - s * 3, hipY, hipX - s * 6 + legB * 0.5, hipY * 0.55 - liftB * 0.4, legB - s * 2, -liftB, s * 9 * limbW, secondD, 0x1a1a22);
-  legSeg(g, hipX + s * 3, hipY, hipX + s * 6 + legF * 0.5, hipY * 0.55 - liftF * 0.4, legF + s * 4, -liftF, s * 9 * limbW, secondC, 0x1a1a22);
+  // Chibi legs: thicker, knees pushed out so the bent-knee guard reads.
+  legSeg(g, hipX - s * 3, hipY, hipX - s * 10 + legB * 0.5, hipY * 0.55 - liftB * 0.4, legB - s * 2, -liftB, s * 10 * limbW, secondD, 0x1a1a22);
+  legSeg(g, hipX + s * 3, hipY, hipX + s * 10 + legF * 0.5, hipY * 0.55 - liftF * 0.4, legF + s * 4, -liftF, s * 10 * limbW, secondC, 0x1a1a22);
   // Thigh shading stripe on the front leg.
   limb(g, hipX + s * 2, hipY + s * 2, hipX + s * 5 + legF * 0.5, hipY * 0.55 - liftF * 0.4 + s * 4, s * 3, shade(second, 1.3));
 
@@ -599,6 +630,8 @@ export function drawFighter(g, f, time) {
   g.fillRoundedRect(torsoX, torsoY, chestW * 0.34, torsoH, { tl: 8, tr: 0, bl: 8, br: 0 });
   g.fillStyle(mainL, 0.85); // lit front edge
   g.fillRoundedRect(torsoX + chestW * 0.72, torsoY + s * 2, chestW * 0.16, torsoH - s * 4, 4);
+  g.fillStyle(mainL, 0.9); // hard cel highlight across the chest top
+  g.fillRoundedRect(torsoX + s * 2, torsoY, chestW - s * 4, s * 5, 4);
   // Very dark mains (Anubis black) vanish on the night stage: give them a
   // thin accent rim on the front edge so the silhouette stays readable.
   const mainLum = ((main >> 16) & 0xff) + ((main >> 8) & 0xff) + (main & 0xff);
@@ -643,90 +676,94 @@ export function drawFighter(g, f, time) {
     g.fillCircle(torsoX + chestW * 0.7, torsoY + torsoH * 0.5, s * 2.5);
   }
 
-  // ---- head: outline, face, per-fighter headgear ----
+  // ---- head: thick outline, cel-shaded chibi head, per-fighter headgear ----
   const headCX = lean * 0.8 + s * 2 + sway;
-  const headR = s * 12 * headF;
+  const headR = s * 19 * headF; // chibi head: ~3 heads tall overall
   g.fillStyle(OUTLINE, 1);
-  g.fillCircle(headCX, headY, headR + 1.5);
+  g.fillCircle(headCX, headY, headR + 2.5);
   g.fillStyle(skinC, 1);
   g.fillCircle(headCX, headY, headR);
+  g.fillStyle(skinL, 0.9); // hard cel highlight, top-left of the head
+  g.fillEllipse(headCX - s * 8, headY - s * 10, s * 11, s * 6);
   g.fillStyle(skinD, 1); // jaw shadow
-  g.fillEllipse(headCX - s * 2, headY + s * 7, s * 12, s * 6);
+  g.fillEllipse(headCX - s * 3, headY + s * 9, s * 16, s * 8);
   drawFace(g, headCX, headY, s, skinC, false, launched, lean);
   const hx0 = headCX;
   if (def.silhouette === 'monkey') { // golden circlet + fur tuft
     g.fillStyle(accentC, 1);
-    g.fillRect(hx0 - s * 10, headY - s * 13, s * 22, s * 5);
-    g.fillCircle(hx0, headY - s * 12, s * 4.5);
+    g.fillRect(hx0 - s * 13.5, headY - s * 17, s * 29, s * 6.5);
+    g.fillCircle(hx0, headY - s * 16, s * 6);
     g.fillStyle(0x8a5a2a, 1);
-    g.fillTriangle(hx0 - s * 4, headY - s * 12, hx0 + s * 2, headY - s * 22, hx0 + s * 8, headY - s * 12);
+    g.fillTriangle(hx0 - s * 5, headY - s * 16, hx0 + s * 3, headY - s * 29, hx0 + s * 11, headY - s * 16);
   } else if (def.silhouette === 'spear') { // plumed helm
     g.fillStyle(secondC, 1);
-    g.fillTriangle(hx0 - s * 11, headY - s * 7, hx0 + s * 2, headY - s * 26, hx0 + s * 15, headY - s * 7);
+    g.fillTriangle(hx0 - s * 15, headY - s * 9, hx0 + s * 3, headY - s * 35, hx0 + s * 20, headY - s * 9);
     g.fillStyle(accentC, 1);
-    g.fillTriangle(hx0 + s * 2, headY - s * 26, hx0 + s * 10, headY - s * 42, hx0 + s * 13, headY - s * 24);
+    g.fillTriangle(hx0 + s * 3, headY - s * 35, hx0 + s * 13, headY - s * 56, hx0 + s * 17, headY - s * 32);
     g.fillStyle(0xd23c2a, 1);
-    g.fillCircle(hx0 + s * 10, headY - s * 42, s * 3);
+    g.fillCircle(hx0 + s * 13, headY - s * 56, s * 4);
   } else if (def.silhouette === 'hammer') { // winged helm + red beard
     g.fillStyle(0x8a8f96, 1);
-    g.fillRect(hx0 - s * 11, headY - s * 12, s * 24, s * 7);
+    g.fillRect(hx0 - s * 15, headY - s * 16, s * 32, s * 9);
     g.fillStyle(0xf2f2f2, 1);
-    g.fillTriangle(hx0 - s * 11, headY - s * 10, hx0 - s * 20, headY - s * 18, hx0 - s * 10, headY - s * 4);
-    g.fillTriangle(hx0 + s * 13, headY - s * 10, hx0 + s * 22, headY - s * 18, hx0 + s * 12, headY - s * 4);
+    g.fillTriangle(hx0 - s * 15, headY - s * 13, hx0 - s * 27, headY - s * 24, hx0 - s * 13, headY - s * 5);
+    g.fillTriangle(hx0 + s * 17, headY - s * 13, hx0 + s * 29, headY - s * 24, hx0 + s * 16, headY - s * 5);
     g.fillStyle(accentC, 1);
-    g.fillTriangle(hx0 - s * 7, headY + s * 4, hx0 + s * 11, headY + s * 4, hx0 + s * 2, headY + s * 22);
+    g.fillTriangle(hx0 - s * 9, headY + s * 5, hx0 + s * 15, headY + s * 5, hx0 + s * 3, headY + s * 29);
   } else if (def.silhouette === 'drums') { // wild hair + headband
     g.fillStyle(0x1a1a22, 1);
-    g.fillCircle(hx0 - s * 2, headY - s * 8, s * 9);
-    g.fillTriangle(hx0 - s * 10, headY - s * 10, hx0 - s * 4, headY - s * 24, hx0 + s * 2, headY - s * 10);
+    g.fillCircle(hx0 - s * 3, headY - s * 11, s * 12);
+    g.fillTriangle(hx0 - s * 13, headY - s * 13, hx0 - s * 5, headY - s * 32, hx0 + s * 3, headY - s * 13);
     g.fillStyle(accentC, 1);
-    g.fillRect(hx0 - s * 10, headY - s * 11, s * 22, s * 4);
+    g.fillRect(hx0 - s * 13, headY - s * 15, s * 29, s * 5);
   } else if (def.silhouette === 'poseidon') { // coral crown + sea beard
     g.fillStyle(accentC, 1);
-    g.fillTriangle(hx0 - s * 8, headY - s * 11, hx0 - s * 2, headY - s * 22, hx0 + s * 4, headY - s * 11);
-    g.fillTriangle(hx0 + s * 2, headY - s * 11, hx0 + s * 8, headY - s * 22, hx0 + s * 12, headY - s * 11);
+    g.fillTriangle(hx0 - s * 11, headY - s * 15, hx0 - s * 3, headY - s * 29, hx0 + s * 5, headY - s * 15);
+    g.fillTriangle(hx0 + s * 3, headY - s * 15, hx0 + s * 11, headY - s * 29, hx0 + s * 16, headY - s * 15);
     g.fillStyle(0xf2f2f2, 1);
-    g.fillTriangle(hx0 - s * 9, headY + s * 2, hx0 + s * 13, headY + s * 2, hx0 + s * 2, headY + s * 24);
+    g.fillTriangle(hx0 - s * 12, headY + s * 3, hx0 + s * 17, headY + s * 3, hx0 + s * 3, headY + s * 32);
   } else if (def.silhouette === 'mamiwata') { // serpent hair coils
     g.fillStyle(0x2f7a4a, 1);
-    g.fillTriangle(hx0 - s * 11, headY - s * 6, hx0 - s * 3, headY - s * 20, hx0 + s * 3, headY - s * 4);
-    g.fillTriangle(hx0 + s * 2, headY - s * 8, hx0 + s * 10, headY - s * 20, hx0 + s * 14, headY - s * 6);
+    g.fillTriangle(hx0 - s * 15, headY - s * 8, hx0 - s * 4, headY - s * 27, hx0 + s * 4, headY - s * 5);
+    g.fillTriangle(hx0 + s * 3, headY - s * 11, hx0 + s * 13, headY - s * 27, hx0 + s * 19, headY - s * 8);
     g.fillStyle(accentC, 1);
-    g.fillCircle(hx0 + s * 4, headY - s * 14, s * 3);
+    g.fillCircle(hx0 + s * 5, headY - s * 19, s * 4);
   } else if (def.silhouette === 'xaman') { // jade mask
     g.fillStyle(secondC, 1);
-    g.fillRoundedRect(hx0 - s * 9, headY - s * 10, s * 23, s * 14, 4);
+    g.fillRoundedRect(hx0 - s * 12, headY - s * 13, s * 31, s * 19, 4);
     g.fillStyle(accentC, 1);
-    g.fillCircle(hx0 + s * 8, headY - s * 3, s * 2.5);
+    g.fillCircle(hx0 + s * 11, headY - s * 4, s * 3.5);
   } else if (def.silhouette === 'jackal') { // jackal snout + gold collar
     g.fillStyle(0x1a1a22, 1);
     g.fillCircle(hx0, headY, headR);
-    g.fillTriangle(hx0 + s * 8, headY - s * 2, hx0 + s * 26, headY + s * 2, hx0 + s * 8, headY + s * 9);
+    // Black head fill covers the face drawn above — redraw it on top.
+    drawFace(g, headCX, headY, s, skinC, false, launched, lean);
+    g.fillTriangle(hx0 + s * 11, headY - s * 3, hx0 + s * 35, headY + s * 3, hx0 + s * 11, headY + s * 12);
     g.fillStyle(accentC, 1);
-    g.fillCircle(hx0 + s * 24, headY + s * 2, s * 2.5);
+    g.fillCircle(hx0 + s * 32, headY + s * 3, s * 3.5);
     g.fillStyle(accentC, 1);
-    g.fillRect(hx0 - s * 10, headY + s * 10, s * 20, s * 3.5);
+    g.fillRect(hx0 - s * 13, headY + s * 13, s * 27, s * 5);
   } else if (def.silhouette === 'wings') { // gold crown + iron jaw guard
     g.fillStyle(accentC, 1);
-    g.fillTriangle(hx0 - s * 9, headY - s * 10, hx0 - s * 3, headY - s * 22, hx0 + s * 3, headY - s * 10);
-    g.fillTriangle(hx0 + s * 1, headY - s * 10, hx0 + s * 7, headY - s * 22, hx0 + s * 12, headY - s * 10);
+    g.fillTriangle(hx0 - s * 12, headY - s * 13, hx0 - s * 4, headY - s * 29, hx0 + s * 4, headY - s * 13);
+    g.fillTriangle(hx0 + s * 1, headY - s * 13, hx0 + s * 9, headY - s * 29, hx0 + s * 16, headY - s * 13);
     g.fillStyle(secondC, 1);
-    g.fillRect(hx0 - s * 6, headY + s * 6, s * 16, s * 4);
+    g.fillRect(hx0 - s * 8, headY + s * 8, s * 21, s * 5);
   } else if (def.silhouette === 'baal') { // horned circlet + beard
     g.fillStyle(0x5e2a84, 1);
-    g.fillRect(hx0 - s * 10, headY - s * 12, s * 22, s * 5);
+    g.fillRect(hx0 - s * 13, headY - s * 16, s * 29, s * 6.5);
     g.fillStyle(0xf2f2f2, 1);
-    g.fillTriangle(hx0 - s * 10, headY - s * 10, hx0 - s * 18, headY - s * 22, hx0 - s * 4, headY - s * 10);
-    g.fillTriangle(hx0 + s * 12, headY - s * 10, hx0 + s * 20, headY - s * 22, hx0 + s * 6, headY - s * 10);
+    g.fillTriangle(hx0 - s * 13, headY - s * 13, hx0 - s * 24, headY - s * 29, hx0 - s * 5, headY - s * 13);
+    g.fillTriangle(hx0 + s * 16, headY - s * 13, hx0 + s * 27, headY - s * 29, hx0 + s * 8, headY - s * 13);
     g.fillStyle(0x8a5a2a, 1);
-    g.fillTriangle(hx0 - s * 6, headY + s * 4, hx0 + s * 10, headY + s * 4, hx0 + s * 2, headY + s * 18);
+    g.fillTriangle(hx0 - s * 8, headY + s * 5, hx0 + s * 13, headY + s * 5, hx0 + s * 3, headY + s * 24);
   } else if (def.silhouette === 'chammo') { // headband under the hat brim
     g.fillStyle(accentC, 1);
-    g.fillRect(hx0 - s * 10, headY - s * 11, s * 22, s * 4);
+    g.fillRect(hx0 - s * 13, headY - s * 15, s * 29, s * 5);
   } else if (def.silhouette === 'kanaloa') { // coral crown
     g.fillStyle(accentC, 1);
-    g.fillTriangle(hx0 - s * 8, headY - s * 11, hx0 - s * 2, headY - s * 20, hx0 + s * 4, headY - s * 11);
-    g.fillTriangle(hx0 + s * 4, headY - s * 11, hx0 + s * 10, headY - s * 20, hx0 + s * 14, headY - s * 11);
+    g.fillTriangle(hx0 - s * 11, headY - s * 15, hx0 - s * 3, headY - s * 27, hx0 + s * 5, headY - s * 15);
+    g.fillTriangle(hx0 + s * 5, headY - s * 15, hx0 + s * 13, headY - s * 27, hx0 + s * 19, headY - s * 15);
   }
 
   // ---- arms + signature weapon (layered: back arm, front arm, weapon) ----
@@ -781,6 +818,10 @@ export function drawFighter(g, f, time) {
     g.fillStyle(0xffffff, 0.9);
     g.fillTriangle(wx + s * 40, wy - s * 34, wx + s * 48, wy - s * 24, wx + s * 38, wy - s * 20);
     g.fillStyle(secondC, 1); // Aegis shield on the back arm
+    g.fillCircle(-s * 14 + armBack, armY + s * 20, s * 17);
+    g.fillStyle(OUTLINE, 1);
+    g.fillCircle(-s * 14 + armBack, armY + s * 20, s * 17);
+    g.fillStyle(secondC, 1);
     g.fillCircle(-s * 14 + armBack, armY + s * 20, s * 15);
     g.lineStyle(2, accentC, 1);
     g.strokeCircle(-s * 14 + armBack, armY + s * 20, s * 15);
@@ -819,6 +860,8 @@ export function drawFighter(g, f, time) {
     g.fillStyle(0xffffff, 0.8);
     g.fillCircle(wx + s * 28, wy - s * 24, s * 2.5);
   } else if (def.silhouette === 'mamiwata') { // round mirror, serpent-green rim
+    g.fillStyle(OUTLINE, 1);
+    g.fillCircle(wx + s * 16, wy - s * 6, s * 17);
     g.fillStyle(0xd8e8f2, 1);
     g.fillCircle(wx + s * 16, wy - s * 6, s * 15);
     g.lineStyle(3, 0x2f7a4a, 1);
@@ -839,6 +882,8 @@ export function drawFighter(g, f, time) {
 
   // Block: guard wall in front + forearms crossed.
   if (st === 'block' || f.blocking || st === 'blockstun') {
+    g.fillStyle(OUTLINE, 1);
+    g.fillRoundedRect(s * 12, shoulderY - s * 10, s * 15, hipY - shoulderY + s * 20, 6);
     g.fillStyle(secondC, 0.92);
     g.fillRoundedRect(s * 14, shoulderY - s * 8, s * 11, hipY - shoulderY + s * 16, 5);
     g.lineStyle(2, accentC, 1);
@@ -884,26 +929,33 @@ export function drawPortrait(g, def, size, selected = false) {
   g.fillTriangle(size, size * 0.45, size, size, size * 0.55, size);
   g.fillStyle(accent, 0.85);
   g.fillTriangle(0, 0, size * 0.22, 0, 0, size * 0.22);
-  // Shoulders / costume, with outline + shade + trim.
+  // Thick black panel outline framing the bust.
+  g.lineStyle(2, OUTLINE, 1);
+  g.strokeRoundedRect(1, 1, size - 2, size - 2, 6);
+  // Shoulders / costume, with outline + shade + highlight + trim.
   g.fillStyle(OUTLINE, 1);
   g.fillRoundedRect(size * 0.12, size * 0.6, size * 0.76, size * 0.42, 7);
   g.fillStyle(main, 1);
   g.fillRoundedRect(size * 0.14, size * 0.62, size * 0.72, size * 0.38, 6);
   g.fillStyle(shade(main, 0.55), 1);
   g.fillRoundedRect(size * 0.14, size * 0.62, size * 0.2, size * 0.38, 6);
+  g.fillStyle(shade(main, 1.45), 0.9);
+  g.fillRoundedRect(size * 0.66, size * 0.62, size * 0.2, size * 0.38, 6);
   g.fillStyle(second, 1);
   g.fillRect(size * 0.14, size * 0.62, size * 0.72, size * 0.05);
   g.fillStyle(accent, 1);
   g.fillCircle(cx, size * 0.78, size * 0.05);
-  // Neck + head with outline.
+  // Neck + head with thick outline + cel highlight.
   g.fillStyle(skin, 1);
   g.fillRect(size * 0.44, size * 0.5, size * 0.12, size * 0.16);
   g.fillStyle(OUTLINE, 1);
-  g.fillCircle(cx, size * 0.36, size * 0.235);
+  g.fillCircle(cx, size * 0.36, size * 0.245);
   g.fillStyle(skin, 1);
   g.fillCircle(cx, size * 0.36, size * 0.22);
+  g.fillStyle(shade(skin, 1.3), 0.9);
+  g.fillEllipse(cx - size * 0.09, size * 0.27, size * 0.09, size * 0.05);
   g.fillStyle(shade(skin, 0.7), 1);
-  g.fillEllipse(cx - size * 0.03, size * 0.47, size * 0.2, size * 0.09);
+  g.fillEllipse(cx - size * 0.03, size * 0.52, size * 0.18, size * 0.06);
   // Eyes: white + pupil + highlight, angled brows, mouth.
   for (const ex of [cx - size * 0.085, cx + size * 0.085]) {
     g.fillStyle(0xffffff, 1);
