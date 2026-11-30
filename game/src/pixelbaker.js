@@ -85,6 +85,21 @@ const EXTRAS = {
   mamiwata: [0x2f7a4a, 0x7fd4ff],  // serpent green / mirror blue
 };
 
+// ---- REV7 moulds: 4 body/face moulds over the 12 silhouette keys ----
+// BEAST (non-human heads) / HEAVY (wide square bruisers) / FEMALE
+// (slender, long hair) / MYSTIC (elementalists). Derived from the
+// silhouette key already on each fighter — no fighters.js change needed,
+// no numeric field touched. Visual only; grid stays 40x48, bust 28x28.
+export const BODY_TYPE = {
+  monkey: 'beast', jackal: 'beast', kanaloa: 'beast',
+  hammer: 'heavy', wings: 'heavy', baal: 'heavy',
+  spear: 'female', mamiwata: 'female', chammo: 'female',
+  drums: 'mystic', poseidon: 'mystic', xaman: 'mystic',
+};
+export function bodyTypeFor(def) { return BODY_TYPE[def.silhouette] ?? 'mystic'; }
+// Long-hair colour (palette slot) for the FEMALE mould, per fighter.
+const HAIR = { spear: A, mamiwata: B, chammo: B };
+
 export function paletteFor(def) {
   const c = def.colors;
   const ex = EXTRAS[def.silhouette] ?? [0x8a8f96, 0xf2f2f2];
@@ -278,6 +293,26 @@ export function poseFor(f, time) {
       }
     }
   }
+  // ---- REV7 mould posture (visual only, no frame data touched) ----
+  // Grapplers hunch forward; zoners hover with a raised casting arm;
+  // rushdown Wukong crouches low, ready to lunge.
+  const sil = f.def?.silhouette;
+  if (sil) {
+    const bt = BODY_TYPE[sil];
+    if (st === 'idle' && !f.attack) {
+      if (bt === 'heavy') { p.lean = 2; p.crouch = 0.9; p.armReach = 0.32; }
+      else if (bt === 'female') { p.lean = 0; p.crouch = 0.96; }
+      else if (sil === 'monkey') { p.crouch = 0.88; p.lean = 3; p.armReach = 0.32; }
+      else if (sil === 'drums' || sil === 'poseidon') { p.bob = 1; p.armLift = -6; }
+      else if (sil === 'kanaloa') { p.crouch = 0.9; p.lean = 1; }
+    }
+    if ((sil === 'drums' || sil === 'poseidon')
+      && (p.atkKind === 'projectile' || p.atkKind === 'storm' || p.atkKind === 'superStorm')) {
+      p.bob = 1; // zoners float while casting
+    }
+    if (bt === 'heavy' && p.atkKind === 'grab') p.lean = 5; // grappler lunge-in
+    if (sil === 'monkey' && p.atkKind === 'multihit') p.crouch = 0.9;
+  }
   return p;
 }
 
@@ -285,6 +320,37 @@ export function poseFor(f, time) {
 function silhouetteExtras(g, def, p, Y, time) {
   const sil = def.silhouette;
   const lean = p.lean;
+  const bt = BODY_TYPE[sil];
+  // ---- REV7 mould back-layers (drawn before the body) ----
+  if (bt === 'female') { // long hair flowing down the back, both sides
+    const hair = HAIR[sil] ?? B;
+    g.line(14 + lean, Y(8), 13, Y(31), 2, hair, false);
+    g.line(26 + lean, Y(8), 27, Y(31), 2, hair, false);
+    g.disc(13, Y(31), 1, hair, false);
+    g.disc(27, Y(31), 1, hair, false);
+  }
+  if (sil === 'baal') { // dark storm cloak flaring behind the shoulders
+    g.tri(14 + lean, Y(19), 7, Y(44), 26 + lean, Y(44), E1);
+    g.line(20 + lean, Y(20), 20 + lean, Y(43), 1, MD, false);
+  }
+  if (sil === 'drums') { // lightning crackling around the back drums
+    g.line(6, Y(16), 9, Y(19), 1, A, false);
+    g.line(9, Y(19), 6, Y(22), 1, A, false);
+    g.line(15, Y(17), 17, Y(20), 1, A, false);
+    g.line(17, Y(20), 15, Y(23), 1, A, false);
+  }
+  if (sil === 'xaman') { // guiding stars glinting around the mask
+    g.disc(29, Y(7), 1, A, false);
+    g.disc(11, Y(5), 1, A, false);
+    g.disc(30, Y(14), 1, W, false);
+  }
+  if (sil === 'kanaloa') { // head tentacles + extra arm tentacle
+    const wob = Math.sin(time * 0.08) > 0 ? 1 : 0;
+    g.line(15, Y(10), 13 + wob, Y(17), 1, E1, false);
+    g.line(25, Y(10), 27 - wob, Y(17), 1, E1, false);
+    g.disc(13 + wob, Y(17), 1, E1, false);
+    g.disc(27 - wob, Y(17), 1, E1, false);
+  }
   if (sil === 'monkey') { // curved tail + staff slung on the back
     g.line(17, Y(30), 10, Y(26), 2, E1);
     g.line(10, Y(26), 11, Y(18), 2, E1);
@@ -339,68 +405,98 @@ function silhouetteExtras(g, def, p, Y, time) {
 // ---- headgear (drawn over the head) ----
 function headgear(g, def, hx, hy) {
   const sil = def.silhouette;
-  if (sil === 'monkey') { // golden circlet + fur tuft
+  if (sil === 'monkey') { // golden circlet + fur tuft + monkey ears/cheeks
     g.rect(hx - 5, hy - 6, 11, 2, A, false);
     g.disc(hx, hy - 6, 2, A);
     g.tri(hx - 2, hy - 6, hx + 1, hy - 11, hx + 4, hy - 6, E1, false);
-  } else if (sil === 'drums') { // wild hair + headband
+    g.disc(hx - 7, hy - 2, 2, E1); g.disc(hx + 8, hy - 2, 2, E1); // round ears
+    g.disc(hx - 6, hy + 2, 2, E1, false); g.disc(hx + 7, hy + 2, 2, E1, false); // fur cheeks
+    g.disc(hx - 6, hy + 2, 1, SKL, false); g.disc(hx + 7, hy + 2, 1, SKL, false);
+  } else if (sil === 'drums') { // wild spiked hair + headband
     g.disc(hx - 1, hy - 4, 4, E2);
     g.tri(hx - 5, hy - 5, hx - 2, hy - 12, hx + 1, hy - 5, E2, false);
+    g.tri(hx + 1, hy - 6, hx + 4, hy - 13, hx + 7, hy - 5, E2, false);
+    g.tri(hx - 7, hy - 4, hx - 9, hy - 10, hx - 4, hy - 4, E2, false);
     g.rect(hx - 5, hy - 5, 11, 2, A, false);
-  } else if (sil === 'hammer') { // winged helm + red beard
+  } else if (sil === 'hammer') { // winged helm + thick red beard + moustache
     g.rect(hx - 5, hy - 6, 11, 3, E1, false);
     g.tri(hx - 5, hy - 5, hx - 10, hy - 9, hx - 5, hy - 2, E2, false);
     g.tri(hx + 6, hy - 5, hx + 11, hy - 9, hx + 6, hy - 2, E2, false);
-    g.tri(hx - 3, hy + 2, hx + 5, hy + 2, hx + 1, hy + 11, A, false);
-  } else if (sil === 'spear') { // plumed helm
+    g.tri(hx - 4, hy + 2, hx + 6, hy + 2, hx + 1, hy + 13, A, false);
+    g.line(hx - 3, hy + 2, hx + 5, hy + 2, 1, O, false); // moustache
+    g.line(hx - 1, hy + 7, hx + 3, hy + 7, 1, O, false); // beard split
+  } else if (sil === 'spear') { // crested helm + cheek guards
     g.tri(hx - 5, hy - 3, hx + 1, hy - 12, hx + 7, hy - 3, S, false);
     g.tri(hx + 1, hy - 12, hx + 5, hy - 18, hx + 6, hy - 11, A, false);
     g.disc(hx + 5, hy - 18, 1, E1);
-  } else if (sil === 'jackal') { // long ears + snout + gold collar
-    g.tri(hx - 4, hy - 6, hx - 6, hy - 13, hx - 1, hy - 7, B, false);
-    g.tri(hx + 3, hy - 6, hx + 6, hy - 13, hx + 6, hy - 6, B, false);
-    g.tri(hx + 4, hy - 1, hx + 13, hy + 1, hx + 4, hy + 4, B, false);
-    g.disc(hx + 12, hy + 1, 1, A);
+    g.tri(hx - 1, hy - 12, hx + 3, hy - 19, hx + 4, hy - 11, A, false);
+    g.rect(hx - 8, hy - 2, 2, 6, S, false); g.rect(hx + 7, hy - 2, 2, 6, S, false);
+  } else if (sil === 'jackal') { // tall ears + long pointed snout + gold collar
+    g.tri(hx - 4, hy - 6, hx - 7, hy - 15, hx - 1, hy - 7, B, false);
+    g.tri(hx + 3, hy - 6, hx + 7, hy - 15, hx + 6, hy - 6, B, false);
+    g.tri(hx - 5, hy - 6, hx - 6, hy - 12, hx - 2, hy - 7, E1, false);
+    g.tri(hx + 4, hy - 1, hx + 14, hy + 1, hx + 4, hy + 4, B, false);
+    g.disc(hx + 13, hy + 1, 1, A);
+    g.line(hx + 6, hy + 1, hx + 13, hy + 1, 1, O, false); // snout ridge
     g.rect(hx - 5, hy + 5, 10, 2, A, false);
-  } else if (sil === 'wings') { // gold crown + iron jaw guard
+  } else if (sil === 'wings') { // tall sharp wayang crown + iron jaw guard
     g.tri(hx - 4, hy - 5, hx - 1, hy - 11, hx + 2, hy - 5, A, false);
     g.tri(hx + 1, hy - 5, hx + 4, hy - 11, hx + 6, hy - 5, A, false);
+    g.tri(hx - 1, hy - 5, hx + 1, hy - 14, hx + 3, hy - 5, A, false);
+    g.disc(hx + 1, hy - 14, 1, A, false);
     g.rect(hx - 3, hy + 3, 8, 2, S, false);
-  } else if (sil === 'baal') { // horned circlet + beard
+  } else if (sil === 'baal') { // great bull horns + beard
     g.rect(hx - 5, hy - 6, 11, 2, E1, false);
-    g.tri(hx - 5, hy - 5, hx - 9, hy - 11, hx - 2, hy - 5, E2, false);
-    g.tri(hx + 6, hy - 5, hx + 10, hy - 11, hx + 3, hy - 5, E2, false);
+    g.tri(hx - 5, hy - 5, hx - 13, hy - 13, hx - 2, hy - 5, E2, false);
+    g.tri(hx + 6, hy - 5, hx + 14, hy - 13, hx + 3, hy - 5, E2, false);
+    g.tri(hx - 6, hy - 5, hx - 11, hy - 10, hx - 3, hy - 5, E2, false);
+    g.tri(hx + 7, hy - 5, hx + 12, hy - 10, hx + 4, hy - 5, E2, false);
     g.tri(hx - 3, hy + 2, hx + 5, hy + 2, hx + 1, hy + 9, E1, false);
-  } else if (sil === 'chammo') { // headband under the hat brim
+  } else if (sil === 'chammo') { // headband + topknot under the hat brim
     g.rect(hx - 5, hy - 5, 11, 2, A, false);
-  } else if (sil === 'kanaloa') { // coral crown
+    g.disc(hx, hy - 6, 2, B, false);
+  } else if (sil === 'kanaloa') { // coral crown + head scales + tentacle fringe
     g.tri(hx - 4, hy - 5, hx - 1, hy - 10, hx + 2, hy - 5, A, false);
     g.tri(hx + 2, hy - 5, hx + 5, hy - 10, hx + 7, hy - 5, A, false);
-  } else if (sil === 'xaman') { // jade mask
+    g.disc(hx - 3, hy - 3, 1, E1, false); g.disc(hx + 4, hy - 3, 1, E1, false);
+    g.disc(hx, hy - 5, 1, E1, false);
+    g.line(hx - 6, hy + 1, hx - 7, hy + 5, 1, E1, false);
+    g.line(hx + 7, hy + 1, hx + 8, hy + 5, 1, E1, false);
+  } else if (sil === 'xaman') { // glowing jaguar-star mask + ears
     g.rect(hx - 4, hy - 4, 11, 6, S, false);
     g.disc(hx + 4, hy - 1, 1, A);
-  } else if (sil === 'poseidon') { // coral crown + sea beard
+    g.tri(hx - 4, hy - 5, hx - 6, hy - 10, hx - 1, hy - 5, E2, false);
+    g.tri(hx + 5, hy - 5, hx + 7, hy - 10, hx + 2, hy - 5, E2, false);
+    g.disc(hx - 1, hy - 7, 1, A, false); g.disc(hx + 5, hy - 8, 1, A, false);
+    g.line(hx - 4, hy + 3, hx + 6, hy + 3, 1, A, false); // mask glow rim
+  } else if (sil === 'poseidon') { // coral crown + long white beard + sea foam
     g.tri(hx - 4, hy - 5, hx - 1, hy - 10, hx + 2, hy - 5, A, false);
     g.tri(hx + 1, hy - 5, hx + 4, hy - 10, hx + 6, hy - 5, A, false);
-    g.tri(hx - 4, hy + 1, hx + 6, hy + 1, hx + 1, hy + 11, E2, false);
-  } else if (sil === 'mamiwata') { // serpent hair coils
+    g.tri(hx - 5, hy + 1, hx + 7, hy + 1, hx + 1, hy + 14, E2, false);
+    g.line(hx - 2, hy + 6, hx + 4, hy + 6, 1, O, false);
+    g.line(hx - 1, hy + 10, hx + 3, hy + 10, 1, O, false);
+    g.disc(hx - 7, hy - 3, 1, W, false); g.disc(hx + 8, hy - 4, 1, W, false);
+  } else if (sil === 'mamiwata') { // serpent-wave crown + serpent coils
     g.tri(hx - 5, hy - 3, hx - 1, hy - 10, hx + 2, hy - 2, E1, false);
     g.tri(hx + 1, hy - 4, hx + 5, hy - 10, hx + 7, hy - 3, E1, false);
     g.disc(hx + 2, hy - 7, 1, A);
+    g.disc(hx - 2, hy - 8, 1, E2, false); g.disc(hx + 6, hy - 8, 1, E2, false);
+    g.disc(hx - 7, hy + 1, 1, E1, false); // wave curl at the temple
   }
 }
 
 // ---- signature weapon in the front hand ----
 function weapon(g, def, hx, hy, ext, time) {
   const sil = def.silhouette;
-  if (sil === 'monkey' || sil === 'baal') { // staff / thunder club
-    g.line(hx - 4, hy + 9, hx + 9, hy - 11 - Math.round(ext * 3), 2, A);
-    g.disc(hx + 9, hy - 11 - Math.round(ext * 3), 2, A);
-    g.disc(hx + 9, hy - 11 - Math.round(ext * 3), 1, W, false);
-  } else if (sil === 'hammer') { // war hammer
+  if (sil === 'monkey' || sil === 'baal') { // staff / thunder club (long, shouldered)
+    g.line(hx - 4, hy + 9, hx + 11, hy - 13 - Math.round(ext * 3), 2, A);
+    g.disc(hx + 11, hy - 13 - Math.round(ext * 3), 2, A);
+    g.disc(hx + 11, hy - 13 - Math.round(ext * 3), 1, W, false);
+  } else if (sil === 'hammer') { // great war hammer (heavy mould: bigger head)
     g.line(hx, hy + 4, hx + 6, hy - 9, 2, E2);
-    g.rect(hx + 1, hy - 13, 9, 5, E1);
-    g.rect(hx + 1, hy - 13, 9, 1, A, false);
+    g.rect(hx + 1, hy - 14, 11, 6, E1);
+    g.rect(hx + 1, hy - 14, 11, 1, A, false);
+    g.disc(hx + 6, hy - 11, 1, A, false);
   } else if (sil === 'spear') { // spear + aegis shield on the back arm
     g.line(hx - 6, hy + 11, hx + 13, hy - 12, 2, E2);
     g.tri(hx + 13, hy - 12, hx + 18, hy - 7, hx + 12, hy - 5, A, false);
@@ -424,8 +520,8 @@ function weapon(g, def, hx, hy, ext, time) {
     const wv = Math.sin(time * 0.2) > 0 ? 1 : -1;
     g.line(hx, hy, hx + 11, hy + 3 + wv, 2, E1);
     g.disc(hx + 11, hy + 3 + wv, 1, A);
-  } else if (sil === 'poseidon') { // trident: shaft + three prongs
-    g.line(hx - 4, hy + 10, hx + 7, hy - 11, 2, A);
+  } else if (sil === 'poseidon') { // great trident: thick shaft + three prongs
+    g.line(hx - 4, hy + 10, hx + 7, hy - 11, 3, A);
     g.tri(hx + 7, hy - 11, hx + 12, hy - 6, hx + 9, hy - 4, A, false);
     g.tri(hx + 5, hy - 12, hx + 9, hy - 8, hx + 7, hy - 6, A, false);
     g.tri(hx + 10, hy - 9, hx + 14, hy - 5, hx + 12, hy - 3, A, false);
@@ -447,13 +543,17 @@ function weapon(g, def, hx, hy, ext, time) {
 
 // ---- down / KO: lying flat, X eyes, dust, dropped weapon ----
 function drawLying(g, def, ko, time) {
+  // REV7: the downed body keeps its mould width (heavy sprawls wide).
+  const bt = bodyTypeFor(def);
+  const bw = bt === 'heavy' ? 30 : bt === 'female' ? 22 : 26;
+  const bx = bt === 'heavy' ? 5 : bt === 'female' ? 9 : 7;
   // Dust puffs ringing the landed body.
   g.disc(6, 44, 2, B, false); g.disc(34, 45, 2, B, false);
   g.disc(20, 46, 1, B, false); g.disc(12, 46, 1, B, false);
   // Body, shaded underside, belt.
-  g.rect(7, 40, 26, 7, M);
-  g.rect(7, 44, 26, 3, MD, false);
-  g.rect(18, 40, 3, 7, S, false);
+  g.rect(bx, 40, bw, 7, M);
+  g.rect(bx, 44, bw, 3, MD, false);
+  g.rect(bx + Math.round(bw / 2) - 1, 40, 3, 7, S, false);
   // Legs stretched out, one bent; boots.
   g.rect(1, 41, 7, 3, SD, false);
   g.rect(1, 38, 6, 3, SD, false);
@@ -513,25 +613,42 @@ export function bakeFighter(def, f, time) {
     g.disc(16, 45, 1, B, false);
   }
 
+  // ---- REV7 mould body (visual only, same 40x48 grid, same hitbox) ----
+  const bt = bodyTypeFor(def);
+  const heavy = bt === 'heavy';
+  const slender = bt === 'female';
+  const legW = heavy ? 4 : slender ? 2 : 3;
+  const armW = heavy ? 3 : 2;
+  const headRX = heavy ? 8 : slender ? 6 : 7;
+  const headRY = heavy ? 8 : slender ? 7 : 8;
+
   // ---- legs (back, then front) ----
   const leg = (hipX, kneeX, footX, lift, col) => {
     const fy = 47 - Math.round(lift);
-    g.line(hipX, hipY, kneeX, Math.round((hipY + fy) / 2), 3, col);
-    g.line(kneeX, Math.round((hipY + fy) / 2), footX, fy, 3, col);
-    g.rect(footX - 1, fy - 2, 5, 3, B, false); // boot
+    g.line(hipX, hipY, kneeX, Math.round((hipY + fy) / 2), legW, col);
+    g.line(kneeX, Math.round((hipY + fy) / 2), footX, fy, legW, col);
+    g.rect(footX - 1, fy - 2, legW + 2, 3, B, false); // boot
     g.rect(footX, fy - 2, 2, 1, W, false); // boot shine
   };
   leg(18 + Math.round(lean * 0.3), 16 + Math.round(p.legB * 0.4), 18 + Math.round(p.legB), p.liftB, SD);
   leg(22 + Math.round(lean * 0.3), 24 + Math.round(p.legF * 0.4), 22 + Math.round(p.legF), p.liftF, S);
 
   // ---- torso: outline, shaded body, highlight, belt, chest detail ----
-  const torsoX = 13 + Math.round(lean * 0.5);
-  const torsoW = 14;
+  // Heavy: 20 wide + square shoulder pads. Slender: 10 wide + hip flare.
+  const torsoX = (heavy ? 10 : slender ? 15 : 13) + Math.round(lean * 0.5);
+  const torsoW = heavy ? 20 : slender ? 10 : 14;
   const torsoH = hipY - shoulderY + 2;
   g.rect(torsoX, shoulderY, torsoW, torsoH, M);
   g.rect(torsoX, shoulderY, 5, torsoH, MD, false); // shadowed back half
   g.rect(torsoX + torsoW - 2, shoulderY + 1, 2, torsoH - 2, ML, false); // lit front edge
   g.rect(torsoX + 1, shoulderY, torsoW - 2, 1, ML, false); // hard cel highlight
+  if (heavy) { // square muscle shoulder pads
+    g.rect(torsoX - 2, shoulderY - 2, 6, 5, S);
+    g.rect(torsoX + torsoW - 4, shoulderY - 2, 6, 5, S);
+    g.disc(torsoX + 1, shoulderY, 1, A, false);
+    g.disc(torsoX + torsoW - 1, shoulderY, 1, A, false);
+  }
+  if (slender) g.rect(torsoX - 2, hipY - 4, torsoW + 4, 4, S, false); // sash / hip flare
   // Very dark mains vanish on the night stage: accent rim on the front edge.
   const main = def.colors.main;
   const mainLum = ((main >> 16) & 0xff) + ((main >> 8) & 0xff) + (main & 0xff);
@@ -560,7 +677,7 @@ export function bakeFighter(def, f, time) {
   }
 
   // ---- head: thick outline, cel-shaded chibi head, face, headgear ----
-  g.ell(headCX, headCY, 7, 8, SK); // tall chibi head, outlined
+  g.ell(headCX, headCY, headRX, headRY, SK); // chibi head, outlined (mould-sized)
   g.ell(headCX - 3, headCY - 4, 3, 2, SKL, false); // cel highlight
   g.ell(headCX, headCY + 5, 5, 2, SKD, false); // jaw shadow
   // Face: one eye looking toward the opponent, brow, mouth.
@@ -583,8 +700,8 @@ export function bakeFighter(def, f, time) {
   const elbowFX = Math.round(23 + reach * 4);
   const elbowFY = Math.round(23 + p.armLift * 0.25);
   // Back arm (darker skin).
-  g.line(19 + Math.round(lean * 0.4), armY, 15 + Math.round(p.armBack), armY + 4, 2, SKD);
-  g.line(15 + Math.round(p.armBack), armY + 4, 13 + Math.round(p.armBack), armY + 7, 2, SKD);
+  g.line(19 + Math.round(lean * 0.4), armY, 15 + Math.round(p.armBack), armY + 4, armW, SKD);
+  g.line(15 + Math.round(p.armBack), armY + 4, 13 + Math.round(p.armBack), armY + 7, armW, SKD);
   g.disc(13 + Math.round(p.armBack), armY + 7, 2, SKD);
   if (p.castGlow) { // casting glow at the front hand
     g.disc(handX, handY, 4, A, false);
@@ -592,8 +709,8 @@ export function bakeFighter(def, f, time) {
   }
   if (p.spin) g.ring(20, shoulderY + 4, 18, 7, A); // multihit spin blur
   // Front arm.
-  g.line(21 + Math.round(lean * 0.4), armY, elbowFX, elbowFY, 2, SK);
-  g.line(elbowFX, elbowFY, handX, handY, 2, SK);
+  g.line(21 + Math.round(lean * 0.4), armY, elbowFX, elbowFY, armW, SK);
+  g.line(elbowFX, elbowFY, handX, handY, armW, SK);
   g.disc(handX, handY, 2, SK);
   // Snappy active frames: speed streaks trailing the striking hand.
   if (p.atkPhase === 'active' && p.atkKind !== 'projectile' && p.atkKind !== 'storm' && p.atkKind !== 'superStorm') {
@@ -634,86 +751,50 @@ export function bakePortrait(def, selected = false) {
   g.tri(0, 28, 15, 28, 28, 12, M, false);
   g.tri(28, 12, 28, 28, 15, 28, M, false);
   g.tri(0, 0, 6, 0, 0, 6, A, false);
-  // Shoulders / costume, shade + highlight + trim + medallion.
-  g.rect(3, 17, 22, 11, M);
-  g.rect(3, 17, 6, 11, MD, false);
-  g.rect(19, 17, 6, 11, ML, false);
-  g.rect(3, 17, 22, 2, S, false);
+  const bt = bodyTypeFor(def);
+  const heavy = bt === 'heavy';
+  const slender = bt === 'female';
+  // REV7 LOCK (portrait = sprite, satu sumber kebenaran): the same
+  // silhouetteExtras() that dresses the in-game sprite dresses the bust —
+  // 48-grid coords scaled to the 28-grid (x0.58), lean -6 recentres the
+  // wide-brim hat / cloak on the bust's head centre (14, not 20).
+  const Yp = (y) => Math.round(y * 0.58);
+  silhouetteExtras(g, def, { lean: -6 }, Yp, 0);
+  // Shoulders / costume, shade + highlight + trim + medallion (mould width).
+  const shX = heavy ? 1 : slender ? 6 : 3;
+  const shW = heavy ? 26 : slender ? 16 : 22;
+  g.rect(shX, 17, shW, 11, M);
+  g.rect(shX, 17, heavy ? 7 : slender ? 4 : 6, 11, MD, false);
+  g.rect(shX + shW - (heavy ? 7 : slender ? 4 : 6), 17, heavy ? 7 : slender ? 4 : 6, 11, ML, false);
+  g.rect(shX, 17, shW, 2, S, false);
   g.disc(14, 22, 2, A, false);
-  // Neck + head + cel highlight + jaw shadow.
+  // Neck + head + cel highlight + jaw shadow (mould-sized head).
+  const hr = heavy ? 8 : slender ? 6 : 7;
   g.rect(12, 14, 4, 4, SK, false);
-  g.disc(14, 10, 7, SK); // round chibi head, outlined
+  g.disc(14, 10, hr, SK); // round chibi head, outlined
   g.ell(11, 7, 3, 2, SKL, false);
   g.ell(14, 15, 5, 2, SKD, false);
-  // Eyes + brows + mouth.
-  for (const ex of [9, 16]) {
+  if (heavy) g.rect(11, 14, 6, 3, SK, false); // square jaw
+  if (slender) { // long hair framing the face, same colour as the sprite's
+    const hair = HAIR[sil] ?? B;
+    g.rect(14 - hr - 2, 8, 3, 12, hair, false);
+    g.rect(14 + hr - 1, 8, 3, 12, hair, false);
+  }
+  // Eyes + brows + mouth (positions follow the mould head radius).
+  const eyeX1 = 14 - hr + 2, eyeX2 = 14 + hr - 5;
+  for (const ex of [eyeX1, eyeX2]) {
     g.rect(ex, 9, 3, 2, W, false);
     g.rect(ex + 1, 9, 1, 2, O, false);
     g.set(ex + 2, 9, W);
   }
-  g.line(8, 7, 11, 8, 1, O, false);
-  g.line(17, 8, 20, 7, 1, O, false);
+  g.line(eyeX1 - 1, 7, eyeX1 + 2, 8, 1, O, false);
+  g.line(eyeX2, 8, eyeX2 + 3, 7, 1, O, false);
   g.line(13, 13, 16, 13, 1, O, false);
-  // Signature headgear (28-scale versions of the fighter headgear).
-  if (sil === 'hammer') {
-    g.rect(7, 3, 14, 3, E1, false);
-    g.tri(7, 4, 4, 2, 7, 6, E2, false);
-    g.tri(21, 4, 24, 2, 21, 6, E2, false);
-    g.tri(11, 14, 17, 14, 14, 18, A, false);
-  } else if (sil === 'spear') {
-    g.tri(8, 6, 14, 0, 20, 6, S, false);
-    g.tri(13, 1, 16, 0, 15, 5, A, false);
-    g.disc(14, 0, 1, E1, false);
-    g.disc(22, 19, 3, S, false);
-    g.disc(22, 19, 1, A, false);
-  } else if (sil === 'wings') {
-    g.tri(1, 9, 8, 3, 8, 15, A, false);
-    g.tri(27, 9, 20, 3, 20, 15, A, false);
-    g.tri(11, 5, 13, 1, 15, 5, A, false);
-    g.tri(15, 5, 17, 1, 18, 5, A, false);
-  } else if (sil === 'monkey') {
-    g.rect(8, 4, 12, 2, A, false);
-    g.disc(14, 4, 1, A, false);
-    g.tri(12, 4, 14, 0, 16, 4, E1, false);
-  } else if (sil === 'drums') {
-    g.tri(8, 6, 10, 1, 13, 6, A, false);
-    g.tri(15, 6, 18, 1, 20, 6, A, false);
-    g.rect(8, 5, 12, 2, A, false);
-    g.disc(14, 3, 2, E2, false);
-  } else if (sil === 'baal') {
-    g.tri(7, 6, 4, 0, 11, 5, E2, false);
-    g.tri(21, 6, 24, 0, 17, 5, E2, false);
-    g.disc(14, 3, 1, A, false);
-  } else if (sil === 'chammo') {
-    g.ell(14, 5, 11, 2, S, false);
-    g.ell(14, 4, 5, 2, M, false);
-    g.rect(9, 5, 10, 1, A, false);
-  } else if (sil === 'kanaloa') {
-    g.rect(11, 14, 2, 6, E1, false);
-    g.rect(16, 14, 2, 6, E1, false);
-    g.tri(11, 5, 13, 1, 15, 5, A, false);
-    g.tri(15, 5, 17, 1, 18, 5, A, false);
-  } else if (sil === 'xaman') {
-    g.rect(8, 7, 12, 6, S, false);
-    g.disc(14, 3, 1, A, false);
-    g.set(14, 3, W);
-  } else if (sil === 'jackal') {
-    g.tri(9, 6, 8, 0, 12, 5, B, false);
-    g.tri(19, 6, 20, 0, 16, 5, B, false);
-    g.tri(16, 11, 21, 12, 16, 14, B, false);
-    g.rect(10, 15, 8, 1, A, false);
-  } else if (sil === 'poseidon') {
-    g.tri(10, 5, 12, 1, 13, 5, A, false);
-    g.tri(15, 5, 17, 1, 18, 5, A, false);
-    g.tri(11, 14, 17, 14, 14, 19, E2, false);
-    g.rect(22, 8, 1, 12, E2, false);
-    g.tri(21, 8, 24, 8, 22, 6, A, false);
-  } else if (sil === 'mamiwata') {
-    g.tri(8, 6, 11, 1, 13, 6, E1, false);
-    g.tri(16, 6, 18, 1, 20, 6, E1, false);
-    g.disc(23, 8, 3, W, false);
-    g.ring(23, 8, 3, 3, E1);
-  }
+  // REV7 LOCK: headgear + signature weapon come from the SAME functions
+  // the in-game sprite uses — headgear(g, def, 14, 10) at the bust's head
+  // centre, weapon held at the bust's side. No duplicated head logic.
+  headgear(g, def, 14, 10);
+  weapon(g, def, 20, 18, 0, 0);
   // Panel outline; selected busts get the gold frame.
   g.rect(0, 0, 28, 1, selected ? A : O, false);
   g.rect(0, 27, 28, 1, selected ? A : O, false);
