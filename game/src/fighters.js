@@ -27,7 +27,7 @@ export const FIGHTERS = [
       move('Staff Whirl', 12, 6, 16, 35, 86, 'multihit', { hits: 2, hitstun: 18, blockstun: 12 }),
       move('Monkey Clone Dash', 6, 8, 8, 0, 0, 'dash', { invuln: 6 }),
     ],
-    super: move('Seventy-Two Transformations', 12, 10, 30, 220, 320, 'super', { hitstun: 30, blockstun: 20 }),
+    super: move('Seventy-Two Transformations', 12, 10, 30, 220, 320, 'super', { hits: 5, hitstun: 30, blockstun: 20 }),
   },
   {
     id: 'raijin', name: 'RAIJIN', title: 'Drummer of the Storm', myth: 'Japan',
@@ -99,10 +99,62 @@ export const FIGHTERS = [
     ],
     super: move('Descent of Iron Wings', 16, 10, 32, 250, 999, 'superSlam', { knockdown: true, hitstun: 30, blockstun: 20 }),
   },
-  // NOTE (roster expansion, user 30 Nov 08:11 WIB): 4 more fighters land here
-  // once design.md carries their frame data — Phoenician deity (designer pick),
-  // Chammo Lam Lha, Kanaloa, Xaman Ek. The roster is data-driven: each entry is
-  // one object below plus one silhouette branch in art.js; no engine change needed.
+  {
+    id: 'baal', name: 'BAAL', title: 'Storm-Bearer of the Mountain', myth: 'Phoenician (Ugarit/Tyre)',
+    archetype: 'Stance-switcher (Storm / Mountain)', hp: 1050, speed: 3.6, jump: -14.5,
+    height: 142, width: 60, colors: { main: 0xa86a1e, second: 0x5e2a84, accent: 0xffd94a, skin: 0xd9a066 },
+    silhouette: 'baal', stance: 'storm', blurb: 'The storm bows to him; the mountain kneels too.',
+    light: move('Club Swing', 10, 3, 14, 60, 72, 'strike'),
+    heavy: move('Horn Headbutt', 8, 2, 12, 50, 56, 'strike'),
+    specials: [
+      move('Thunder Club', 14, 3, 18, 75, 88, 'strike', { hitstun: 18, blockstun: 12 }),
+      move('Bull Charge', 16, 6, 20, 80, 120, 'charge', { knockdown: true, hitstun: 18, blockstun: 12 }),
+      move('Mountain/Storm Shift', 4, 2, 4, 0, 0, 'stance', {}),
+    ],
+    super: move('Wrath of Hadad', 14, 10, 30, 240, 999, 'superStorm', { hitstun: 30, blockstun: 20 }),
+  },
+  {
+    id: 'chammo', name: 'CHAMMO LAM LHA', title: "the Wayfarer's Wind", myth: 'Tibetan',
+    archetype: 'Hit-and-run (wind dancer)', hp: 900, speed: 4.4, jump: -15,
+    height: 128, width: 44, colors: { main: 0x2fb5a8, second: 0xf2f2f2, accent: 0xff8fb3, skin: 0xe8c49a },
+    silhouette: 'chammo', blurb: 'You cannot hit the wind — and the wind always knows the way home.',
+    light: move('Ribbon Slash', 6, 2, 8, 35, 88, 'strike', { hitstun: 8, blockstun: 6 }),
+    heavy: move('Wind Kick', 8, 3, 10, 40, 62, 'strike'),
+    specials: [
+      move('Ribbon Gale', 12, 2, 16, 55, 999, 'projectile', { speed: 5, hitstun: 18, blockstun: 12 }),
+      move("Wayfarer's Dash", 5, 8, 8, 0, 0, 'dash', { invuln: 8, passThrough: true }),
+      move('Sky Ribbon Lift', 11, 4, 16, 75, 84, 'lift', { launch: true, hitstun: 18, blockstun: 12 }),
+    ],
+    super: move('Thousand-Mile Wind', 10, 12, 28, 230, 999, 'super', { hits: 5, hitstun: 30, blockstun: 20 }),
+  },
+  {
+    id: 'kanaloa', name: 'KANALOA', title: 'Keeper of the Deep', myth: 'Hawaiian (ancient)',
+    archetype: 'Defensive / turtle', hp: 1150, speed: 2.9, jump: -13,
+    height: 126, width: 84, colors: { main: 0x0e4d6b, second: 0x1f7a6d, accent: 0x9fe8d8, skin: 0x0e4d6b },
+    silhouette: 'kanaloa', blurb: 'The sea does not chase. The sea waits — then it swallows.',
+    light: move('Shell Smash', 12, 3, 18, 65, 64, 'strike'),
+    heavy: move('Tentacle Whip', 10, 3, 14, 55, 92, 'strike'),
+    specials: [
+      move('Tidal Pull', 18, 2, 22, 40, 999, 'pull', { pull: 90, hitstun: 18, blockstun: 12 }),
+      move('Abyssal Slam', 16, 4, 20, 85, 96, 'strike', { knockdown: true, hitstun: 18, blockstun: 12 }),
+      move('Deep Current', 14, 4, 18, 60, 130, 'shockwave', { knockdown: true, hitstun: 18, blockstun: 12 }),
+    ],
+    super: move('Wrath of the Deep', 16, 10, 32, 250, 999, 'superSlam', { knockdown: true, hitstun: 30, blockstun: 20 }),
+  },
+  {
+    id: 'xaman', name: 'XAMAN EK', title: 'Merchant of the Night Sky', myth: 'Maya (ancient)',
+    archetype: 'Summoner (star-caller)', hp: 950, speed: 3.4, jump: -14,
+    height: 112, width: 56, colors: { main: 0x2a2356, second: 0x3fae8a, accent: 0xffd94a, skin: 0xc98a4b },
+    silhouette: 'xaman', blurb: 'Every star in the sky is his merchandise — and all of it is paid in full.',
+    light: move('Star Staff Swing', 9, 3, 12, 50, 76, 'strike'),
+    heavy: move('Pack Slam', 10, 3, 14, 55, 58, 'strike'),
+    specials: [
+      move('Star Call', 10, 2, 4, 0, 0, 'summon', { maxStars: 2, starDmg: 30 }),
+      move('Guiding Star Shot', 14, 2, 18, 60, 999, 'projectile', { speed: 6, hitstun: 18, blockstun: 12 }),
+      move('Pack Mule Slam', 13, 4, 18, 70, 72, 'strike', { knockdown: true, hitstun: 18, blockstun: 12 }),
+    ],
+    super: move('Merchant of the Night Sky', 14, 18, 30, 240, 999, 'superStorm', { telegraph: 14, wide: true, hitstun: 30, blockstun: 20 }),
+  },
 ];
 
 export function fighterById(id) {

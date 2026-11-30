@@ -20,6 +20,7 @@ function makeFighter(def, x, facing) {
     stun: 0, combo: 0, juggled: false, invuln: 0, armor: 0,
     countering: false, slow: 0, down: false, downT: 0,
     superFx: null, flash: 0, walkPhase: 0,
+    stance: def.stance || null, passThrough: false,
   };
 }
 
@@ -31,7 +32,7 @@ export function createMatch(p1Id, p2Id, mode = '2p') {
       makeFighter(fighterById(p1Id), ARENA.left + 130, 1),
       makeFighter(fighterById(p2Id), ARENA.right - 130, -1),
     ],
-    projectiles: [], traps: [], strikes: [],
+    projectiles: [], traps: [], strikes: [], stars: [],
     events: [], hitStop: 0, shake: 0, time: 0,
   };
   match.events.push({ type: 'announce', text: 'ROUND 1' });
@@ -52,6 +53,20 @@ function tryAttack(match, i, move, kind) {
   const f = match.fighters[i];
   if (f.state === 'attack' || f.state === 'hitstun' || f.state === 'blockstun' || f.state === 'down' || f.state === 'ko') return false;
   if (!f.onGround && kind !== 'dive' && kind !== 'vault' && kind !== 'somersault') return false;
+  // Baal stance tuning: Thunder Club is 2f faster in Storm, +15 dmg in Mountain;
+  // Bull Charge gains 1-hit armor while running in Mountain stance.
+  if (f.def.id === 'baal') {
+    move = { ...move };
+    if (move.name === 'Thunder Club' && f.stance === 'storm') move.startup -= 2;
+    if (move.name === 'Thunder Club' && f.stance === 'mountain') move.dmg += 15;
+  }
+  // Xaman Ek: Guiding Star Shot is locked while 2 stars are already out;
+  // Star Call is capped at 2 orbiting stars.
+  if (f.def.id === 'xaman') {
+    const stars = match.stars.filter((s) => s.owner === i).length;
+    if (kind === 'projectile' && stars >= 2) return false;
+    if (kind === 'summon' && stars >= (move.maxStars || 2)) return false;
+  }
   // Super: only at full meter; the meter is spent on the press.
   if (kind === 'super' || kind === 'superStorm' || kind === 'superSlam' || kind === 'superTeleport') {
     if (f.meter < METER_MAX) return false;
@@ -60,7 +75,15 @@ function tryAttack(match, i, move, kind) {
     match.shake = 14;
     match.events.push({ type: 'super', by: i, name: move.name });
   }
-  if (kind === 'dash') { f.invuln = Math.max(f.invuln, move.invuln || 6); f.vx = f.facing * 11; }
+  if (kind === 'projectile') {
+    // One live projectile per owner for the fast zoners; Thor's hammer returns.
+    if (match.projectiles.some((p) => p.owner === i)) return false;
+  }
+  // Kind effects run AFTER startAttack: it zeroes velocity, so a dash set
+  // before it would never move (that bug killed every dash until now).
+  const started = startAttack(f, move, kind);
+  if (kind === 'dash') { f.invuln = Math.max(f.invuln, move.invuln || 6); f.vx = f.facing * 11; if (move.passThrough) f.passThrough = true; }
+  if (kind === 'charge' && f.def.id === 'baal' && f.stance === 'mountain') f.armor = 1;
   if (kind === 'teleport' || kind === 'superTeleport') {
     const o = other(match, i);
     f.x = o.x - o.facing * 70; // appear behind the opponent
@@ -69,11 +92,7 @@ function tryAttack(match, i, move, kind) {
   }
   if (kind === 'vault' || kind === 'somersault') { f.vy = -11; f.vx = f.facing * 5; f.onGround = false; }
   if (kind === 'dive') { f.vy = -13; f.vx = f.facing * 6; f.onGround = false; }
-  if (kind === 'projectile') {
-    // One live projectile per owner for the fast zoners; Thor's hammer returns.
-    if (match.projectiles.some((p) => p.owner === i)) return false;
-  }
-  return startAttack(f, move, kind);
+  return started;
 }
 
 function fireSpecial(match, i, move) {
@@ -90,9 +109,22 @@ function fireSpecial(match, i, move) {
     const o = other(match, i);
     const count = kind === 'superStorm' ? 3 : 1;
     for (let k = 0; k < count; k += 1) {
-      match.strikes.push({ x: o.x + (k - 1) * 90, delay: (move.telegraph || 12) + k * 14, dmg: kind === 'superStorm' ? 80 : move.dmg, owner: i, telegraph: true });
+      match.strikes.push({ x: o.x + (k - 1) * 90, delay: (move.telegraph || 12) + k * 14, dmg: kind === 'superStorm' ? Math.round(move.dmg / 3) : move.dmg, owner: i, telegraph: true, wide: !!move.wide });
     }
     match.events.push({ type: 'storm', by: i });
+  } else if (kind === 'stance') {
+    f.stance = f.stance === 'storm' ? 'mountain' : 'storm';
+    match.events.push({ type: 'stance', by: i, stance: f.stance });
+  } else if (kind === 'summon') {
+    match.stars.push({ owner: i, angle: match.stars.filter((s) => s.owner === i).length * Math.PI, dmg: move.starDmg || 30, x: f.x, y: f.y - 60 });
+    match.events.push({ type: 'summon', by: i });
+  } else if (kind === 'pull') {
+    match.projectiles.push({
+      owner: i, x: f.x + f.facing * 50, y: f.y - f.def.height * 0.5,
+      vx: f.facing * 4.5, dmg: move.dmg, range: 30, returns: false, hit: false,
+      kind: 'vortex', pull: move.pull || 90,
+    });
+    match.events.push({ type: 'vortex', by: i });
   } else if (kind === 'shockwave') {
     match.projectiles.push({
       owner: i, x: f.x + f.facing * 40, y: f.y - 14, vx: f.facing * 6, dmg: move.dmg,
@@ -139,20 +171,24 @@ function applyHit(match, atk, def, move, opts = {}) {
     return 'armor';
   }
   if (def.invuln > 0) return 'miss';
+  // Baal stance damage: Storm -10%, Mountain +10% (Thunder Club's +15 is in the move).
+  let dmg = move.dmg;
+  if (atk.def.id === 'baal' && atk.stance) dmg = Math.round(dmg * (atk.stance === 'storm' ? 0.9 : 1.1));
   const decay = Math.max(0, def.combo * 2);
   const stun = Math.max(4, (move.hitstun || 14) - decay);
-  def.hp = Math.max(0, def.hp - move.dmg);
+  def.hp = Math.max(0, def.hp - dmg);
   def.combo += 1;
   def.state = move.knockdown ? 'down' : 'hitstun';
   def.stateT = 0; def.stun = stun;
   def.vx = atk.facing * (move.knockdown ? 6 : 4);
   if (move.knockdown || !def.onGround) { def.vy = -5; def.onGround = false; }
+  if (move.launch) { def.vy = -8; def.onGround = false; def.state = 'hitstun'; }
   if (move.knockdown) { def.downT = 45; def.juggled = false; }
   atk.meter = Math.min(METER_MAX, atk.meter + 6);
   def.meter = Math.min(METER_MAX, def.meter + 4);
-  match.hitStop = move.dmg >= 100 ? 6 : 3;
-  match.shake = Math.max(match.shake, move.dmg >= 100 ? 8 : 4);
-  events.push({ type: 'hit', by: match.fighters.indexOf(atk), x: def.x, y: def.y - def.def.height * 0.62, dmg: move.dmg, big: move.dmg >= 70 });
+  match.hitStop = dmg >= 100 ? 6 : 3;
+  match.shake = Math.max(match.shake, dmg >= 100 ? 8 : 4);
+  events.push({ type: 'hit', by: match.fighters.indexOf(atk), x: def.x, y: def.y - def.def.height * 0.62, dmg, big: dmg >= 70 });
   if (def.hp <= 0) {
     def.state = 'ko'; def.stateT = 0; def.hp = 0;
     events.push({ type: 'ko', by: match.fighters.indexOf(atk) });
@@ -203,7 +239,7 @@ function resolveAttackHit(match, i) {
       match.events.push({ type: 'teleport', by: i });
     }
   }
-  if (m.kind === 'superSlam' || m.kind === 'super' || m.kind === 'superTeleport') {
+  if (m.kind === 'superSlam' || m.kind === 'superTeleport') {
     // Supers hit anywhere in range (superSlam: the whole arena).
     const dist = Math.abs(o.x - f.x);
     const reach = m.kind === 'superSlam' ? 9999 : m.range;
@@ -213,7 +249,19 @@ function resolveAttackHit(match, i) {
     }
     return;
   }
-  if (['dash', 'teleport', 'armor', 'counter', 'trap', 'storm', 'superStorm', 'projectile', 'shockwave'].includes(m.kind)) return;
+  if (m.kind === 'super') {
+    // Multi-shadow supers (Wukong 5, Chammo 5 dashes): one hit per shadow,
+    // each dealing its share of the total, so the full super needs the whole active window.
+    const totalHits = m.hits || 1;
+    if (f.attackHits >= totalHits) return;
+    const dist = Math.abs(o.x - f.x);
+    if (dist <= m.range + o.def.width / 2) {
+      f.attackHits += 1;
+      applyHit(match, f, o, { ...m, dmg: Math.round(m.dmg / totalHits) });
+    }
+    return;
+  }
+  if (['dash', 'teleport', 'armor', 'counter', 'trap', 'storm', 'superStorm', 'projectile', 'shockwave', 'stance', 'summon', 'pull'].includes(m.kind)) return;
   const hb = attackHitbox(f);
   if (boxesOverlap(hb, hurtbox(o))) {
     f.attackHits += 1;
@@ -241,10 +289,11 @@ function stepFighter(match, i, input) {
   if (f.state === 'attack') {
     const m = f.attack;
     f.attackT += 1; f.stateT += 1;
+    if (m.kind === 'charge') f.x += f.facing * 7; // Bull Charge runs forward through its active frames
     if (f.attackT === m.startup) fireSpecial(match, i, m);
     if (f.attackT >= m.startup && f.attackT < m.startup + m.active) resolveAttackHit(match, i);
     if (f.attackT >= m.startup + m.active + m.recovery) {
-      f.attack = null; f.state = 'idle'; f.stateT = 0; f.countering = false;
+      f.attack = null; f.state = 'idle'; f.stateT = 0; f.countering = false; f.passThrough = false;
     }
     return;
   }
@@ -252,7 +301,7 @@ function stepFighter(match, i, input) {
   f.blocking = !!input.block && f.onGround;
   f.state = f.blocking ? 'block' : (f.onGround ? 'idle' : 'jump');
   f.stateT += 1;
-  const spd = f.def.speed * (f.slow > 0 ? 0.45 : 1);
+  const spd = f.def.speed * (f.slow > 0 ? 0.45 : 1) * (f.def.id === 'baal' ? (f.stance === 'storm' ? 1.15 : 0.85) : 1);
   let dir = 0;
   if (input.left) dir -= 1;
   if (input.right) dir += 1;
@@ -300,7 +349,16 @@ function stepProjectiles(match) {
         continue;
       }
       p.dead = true;
-      applyHit(match, match.fighters[p.owner], t, { dmg: p.dmg, hitstun: 18, blockstun: 12, kind: 'projectile', knockdown: !!p.knockdown });
+      const result = applyHit(match, match.fighters[p.owner], t, { dmg: p.dmg, hitstun: 18, blockstun: 12, kind: 'projectile', knockdown: !!p.knockdown });
+      if (result === 'hit' && p.kind === 'vortex') {
+        // Tidal Pull: a hit victim is dragged toward Kanaloa (a block stops the pull).
+        // Zero the hit knockback first, or it shoves the victim back out again.
+        const owner = match.fighters[p.owner];
+        t.vx = 0;
+        const dir = t.x > owner.x ? -1 : 1;
+        t.x = Math.max(ARENA.left, Math.min(ARENA.right, t.x + dir * (p.pull || 90)));
+        match.events.push({ type: 'pull', by: p.owner, x: t.x });
+      }
     }
     if (p.x < 20 || p.x > ARENA.width - 20) {
       if (p.returns && !p.returning) { p.returning = true; p.dmg = p.returnDmg; }
@@ -318,13 +376,31 @@ function stepStrikes(match) {
       s.fired = true;
       const t = match.fighters[1 - s.owner];
       const atk = match.fighters[s.owner];
-      if (t.state !== 'ko' && Math.abs(t.x - s.x) < 46 && t.onGround) {
+      if (t.state !== 'ko' && Math.abs(t.x - s.x) < (s.wide ? 70 : 46) && t.onGround) {
         applyHit(match, atk, t, { dmg: s.dmg, hitstun: 18, blockstun: 12, kind: 'storm' });
       }
       match.events.push({ type: 'lightning', x: s.x });
     }
   }
   match.strikes = match.strikes.filter((s) => !s.fired || s.delay > -6);
+}
+
+function stepStars(match) {
+  // Xaman Ek's orbiting stars: they circle their owner and burst on contact.
+  for (const s of match.stars) {
+    const owner = match.fighters[s.owner];
+    s.angle += 0.09;
+    s.x = owner.x + Math.cos(s.angle) * 74;
+    s.y = owner.y - owner.def.height * 0.55 + Math.sin(s.angle) * 42;
+    const t = match.fighters[1 - s.owner];
+    if (t.state !== 'ko' && Math.abs(t.x - s.x) < 34 && Math.abs((t.y - t.def.height / 2) - s.y) < 60) {
+      s.dead = true;
+      applyHit(match, owner, t, { dmg: s.dmg, hitstun: 14, blockstun: 10, kind: 'star' });
+      match.events.push({ type: 'starHit', by: s.owner, x: s.x, y: s.y });
+    }
+    if (owner.state === 'ko') s.dead = true;
+  }
+  match.stars = match.stars.filter((s) => !s.dead);
 }
 
 function stepTraps(match) {
@@ -356,7 +432,7 @@ function endRound(match, winner, reason) {
 function startRound(match) {
   match.round += 1;
   match.timer = ROUND_SECONDS * 60;
-  match.projectiles = []; match.traps = []; match.strikes = [];
+  match.projectiles = []; match.traps = []; match.strikes = []; match.stars = [];
   match.fighters[0] = makeFighter(match.fighters[0].def, ARENA.left + 130, 1);
   match.fighters[1] = makeFighter(match.fighters[1].def, ARENA.right - 130, -1);
   match.phase = 'intro'; match.phaseT = 0;
@@ -409,7 +485,7 @@ export function stepMatch(match, inputs) {
   }
   const [a, b] = match.fighters;
   const overlap = (a.def.width + b.def.width) / 2 - Math.abs(a.x - b.x);
-  if (overlap > 0 && a.onGround && b.onGround && a.state !== 'ko' && b.state !== 'ko') {
+  if (overlap > 0 && a.onGround && b.onGround && a.state !== 'ko' && b.state !== 'ko' && !a.passThrough && !b.passThrough) {
     const push = overlap / 2;
     const dir = a.x < b.x ? -1 : 1;
     a.x = Math.max(ARENA.left, a.x + dir * push);
@@ -417,6 +493,7 @@ export function stepMatch(match, inputs) {
   }
   stepProjectiles(match);
   stepStrikes(match);
+  stepStars(match);
   stepTraps(match);
 
   const [f1, f2] = match.fighters;
