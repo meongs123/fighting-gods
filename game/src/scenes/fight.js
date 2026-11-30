@@ -7,7 +7,7 @@ import { ARENA, ROUND_SECONDS, METER_MAX } from '../fighters.js';
 import { createMatch, stepMatch, rematch, cpuInput } from '../rules/fight.js';
 import { drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
 import { drawStageRich, drawCrowdRich, pickRandomMap, isValidMapId } from '../stage.js';
-import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, drawGuardArc, superFlash } from '../effects.js';
+import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, drawGuardArc, drawWeaponTrail, superFlash } from '../effects.js';
 import { createInputTracker, P1_KEYS, P2_KEYS } from '../input.js';
 import { stageShot } from '../shots.js';
 
@@ -77,9 +77,15 @@ export class FightScene extends Phaser.Scene {
     this.roundText = this.add.text(480, 72, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '13px', fontStyle: '900', color: '#ffe9a8',
     }).setOrigin(0.5).setStroke('#1c1430', 4);
+    // Super labels above each meter (A1): the frame + label must read at a
+    // glance, and POW MAX gets a dark stroke so the blink stays legible.
+    this.superLabel = [
+      this.add.text(66, 484, 'SUPER', { fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: '900', color: '#ffd94a' }).setStroke('#1c1430', 4),
+      this.add.text(894, 484, 'SUPER', { fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: '900', color: '#ffd94a' }).setOrigin(1, 0).setStroke('#1c1430', 4),
+    ];
     this.maxText = [
-      this.add.text(66, 512, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a' }),
-      this.add.text(894, 512, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a' }).setOrigin(1, 0),
+      this.add.text(66, 512, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a' }).setStroke('#1c1430', 4),
+      this.add.text(894, 512, '', { fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a' }).setOrigin(1, 0).setStroke('#1c1430', 4),
     ];
     this.announceText = this.add.text(480, 220, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '64px', fontStyle: '900', color: '#ffd94a', align: 'center',
@@ -451,6 +457,11 @@ export class FightScene extends Phaser.Scene {
     for (const r of this.impactRings) drawImpactRing(fx, r);
     // Blue energy trails under airborne fighters' feet.
     for (const f of this.match.fighters) drawJumpTrail(fx, f, time);
+    // A2: weapon trails — drawn ONLY while a fighter is in a real attack
+    // state with an active attack (rules state, never painted on).
+    for (const f of this.match.fighters) {
+      if (f.state === 'attack' && f.attack) drawWeaponTrail(fx, f, time);
+    }
     // Persistent guard arcs (§1-B/§5): a held block reads in a still, not
     // just the 10-frame block spark. Drawn from the real 'block' state.
     for (const f of this.match.fighters) {
@@ -543,6 +554,14 @@ export class FightScene extends Phaser.Scene {
     // Segmented: 5 hard segments, orange fill charging to gold at MAX.
     const meter = (x, frac, flip, full) => {
       const SEG = 5, GAP = 3, SW = (300 - GAP * (SEG - 1)) / SEG;
+      // A1: firm frame — dark outer border + thin gold inner edge so the
+      // meter bar reads as a gauge, not a floating strip.
+      g.fillStyle(0x000000, 0.55);
+      g.fillRect(x - 3, 497, 306, 18);
+      g.lineStyle(2, 0x1c1430, 1);
+      g.strokeRect(x - 3, 497, 306, 18);
+      g.lineStyle(1, full ? 0xffd94a : 0x8a6a2a, 0.9);
+      g.strokeRect(x - 1, 499, 302, 14);
       g.fillStyle(0x1c1430, 1);
       g.fillRect(x, 500, 300, 12);
       const total = 300 * Math.max(0, frac);
@@ -572,6 +591,9 @@ export class FightScene extends Phaser.Scene {
     }
     this.maxText[0].setText(!matchOver && f1.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'POW MAX' : '') : '');
     this.maxText[1].setText(!matchOver && f2.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'POW MAX' : '') : '');
+    // A1: SUPER labels ride with the meters — hidden once the match is over.
+    this.superLabel[0].setVisible(!matchOver);
+    this.superLabel[1].setVisible(!matchOver);
     if (matchOver && this.helpText) this.helpText.setVisible(false);
     // Round label under the timer.
     this.roundText.setText(matchOver ? '' : `ROUND ${this.match.round}`);

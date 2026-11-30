@@ -45,6 +45,46 @@ export function drawGuardArc(fx, f, time) {
   }
 }
 
+// ---- weapon trail: fading slash streaks behind the striking limb ----
+// Drawn ONLY while the fighter is in a real 'attack' state (called from
+// the fight scene's fx pass, gated on f.state === 'attack'). The trail
+// follows the attack's progress: it grows through startup, is brightest
+// on active frames, and fades in recovery. f: match fighter (x, y = feet,
+// facing ±1, attack { startup, active, recovery, range }, attackT).
+export function drawWeaponTrail(fx, f, time) {
+  const a = f.attack;
+  if (!a || !a.range || a.range >= 900) return; // full-screen supers skip
+  const total = a.startup + a.active + a.recovery;
+  const t = Math.max(0, Math.min(1, f.attackT / Math.max(1, total)));
+  const active = f.attackT >= a.startup && f.attackT < a.startup + a.active;
+  const alpha = active ? 0.85 : 0.35 + 0.3 * Math.sin(t * Math.PI);
+  const reach = Math.min(a.range, 220);
+  const hx = f.x + f.facing * 20; // hand / weapon origin
+  const hy = f.y - 62;
+  const tipX = f.x + f.facing * (20 + reach);
+  const tipY = hy - 18 - t * 10;
+  // 3 ghost slashes trailing the strike, older = fainter + shorter.
+  for (let k = 0; k < 3; k += 1) {
+    const lag = k * 0.12;
+    const p = Math.max(0, t - lag);
+    const px = hx + (tipX - hx) * p;
+    const py = hy + (tipY - hy) * p;
+    const w = (1 - k * 0.28) * (active ? 1 : 0.7);
+    fx.lineStyle(Math.max(1, 5 * w), k === 0 ? 0xffffff : 0xffd94a, alpha * (1 - k * 0.3));
+    fx.lineBetween(hx, hy + k * 4, px, py + k * 4);
+    fx.lineStyle(Math.max(1, 2 * w), 0xfff6a8, alpha * 0.7 * (1 - k * 0.3));
+    fx.lineBetween(hx, hy - 8 + k * 4, px, py - 8 + k * 4);
+  }
+  // Impact glint at the tip on active frames.
+  if (active) {
+    fx.fillStyle(0xffffff, 0.9);
+    fx.fillCircle(tipX, tipY, 4);
+    fx.fillStyle(0xffd94a, 0.8);
+    fx.fillCircle(tipX, tipY, 7);
+    void time;
+  }
+}
+
 // ---- hit spark: multi-ray star + glow ring + flying debris ----
 // spark: { x, y, t, life, big, color, seed }
 export function drawHitSpark(fx, s) {
@@ -53,6 +93,11 @@ export function drawHitSpark(fx, s) {
   // Glow ring, expanding.
   fx.lineStyle(s.big ? 4 : 3, s.color, a * 0.9);
   fx.strokeCircle(s.x, s.y, r * 0.9);
+  // Second, faster outer ring on big hits (A2: hit burst reads harder).
+  if (s.big) {
+    fx.lineStyle(2, 0xffffff, a * 0.7);
+    fx.strokeCircle(s.x, s.y, r * 1.5);
+  }
   // Multi-ray star: 8 rays for a big hit, 6 otherwise.
   const rays = s.big ? 8 : 6;
   fx.lineStyle(s.big ? 4 : 3, s.color, a);
@@ -61,9 +106,9 @@ export function drawHitSpark(fx, s) {
     const len = r * (k % 2 === 0 ? 1.15 : 0.8);
     fx.lineBetween(s.x, s.y, s.x + Math.cos(ang) * len, s.y + Math.sin(ang) * len);
   }
-  // Debris: 7 shards flying outward, slowing as the spark ages.
+  // Debris: 9 shards flying outward, slowing as the spark ages.
   const seed = s.seed ?? 0;
-  for (let k = 0; k < 7; k += 1) {
+  for (let k = 0; k < 9; k += 1) {
     const ang = hash01(seed + k * 13) * Math.PI * 2;
     const speed = 2.2 + hash01(seed + k * 29) * (s.big ? 3.4 : 2.2);
     const d = s.t * speed;
@@ -111,22 +156,23 @@ export function drawBlockSpark(fx, s) {
 
 // ---- super flash: white flash + gold vignette that fades ----
 // vignetteG is a dedicated Graphics object owned by the scene (drawn above
-// the fighters, below the HUD text).
+// the fighters, below the HUD text). A2: flash strengthened (0.6 → 0.85
+// alpha, longer fade) so a Super firing reads even in a busy frame.
 export function superFlash(scene, flashRect, vignetteG) {
-  flashRect.setAlpha(0.6);
-  scene.tweens.add({ targets: flashRect, alpha: 0, duration: 420 });
+  flashRect.setAlpha(0.85);
+  scene.tweens.add({ targets: flashRect, alpha: 0, duration: 520 });
   if (!vignetteG) return;
   vignetteG.clear();
   const W = ARENA.width, H = ARENA.height, B = 26;
-  vignetteG.fillStyle(0xffd94a, 0.55);
+  vignetteG.fillStyle(0xffd94a, 0.7);
   vignetteG.fillRect(0, 0, W, B);
   vignetteG.fillRect(0, H - B, W, B);
   vignetteG.fillRect(0, 0, B, H);
   vignetteG.fillRect(W - B, 0, B, H);
-  vignetteG.fillStyle(0xffd94a, 0.25);
+  vignetteG.fillStyle(0xffd94a, 0.35);
   vignetteG.fillRect(0, B, W, 10);
   vignetteG.fillRect(0, H - B - 10, W, 10);
-  scene.tweens.add({ targets: vignetteG, alpha: 0, duration: 650, onComplete: () => vignetteG.clear() });
+  scene.tweens.add({ targets: vignetteG, alpha: 0, duration: 800, onComplete: () => vignetteG.clear() });
 }
 
 // ---- KO burst: expanding double ring + debris, drawn at the KO spot ----
@@ -215,12 +261,23 @@ export function drawJumpTrail(fx, f, time) {
   fx.fillEllipse(f.x + sway, f.y + 8, 7, 12);
 }
 // Drawn around the meter rect (x, y, w, h) while that fighter is MAX.
+// A1: glow strengthened — brighter pulse, a third outer ring, and corner
+// sparks so MAX reads from across the room, not just up close.
 export function drawMeterGlow(g, x, y, w, h, time) {
   const pulse = 0.55 + 0.45 * Math.sin(time * 0.02);
-  g.lineStyle(3, 0xffd94a, 0.5 + 0.5 * pulse);
+  g.lineStyle(4, 0xffd94a, 0.7 + 0.3 * pulse);
   g.strokeRect(x - 2, y - 2, w + 4, h + 4);
-  g.lineStyle(1, 0xffffff, 0.35 + 0.35 * pulse);
+  g.lineStyle(2, 0xffffff, 0.5 + 0.4 * pulse);
   g.strokeRect(x - 4, y - 4, w + 8, h + 8);
+  g.lineStyle(1, 0xffe9a8, 0.35 + 0.3 * pulse);
+  g.strokeRect(x - 7, y - 7, w + 14, h + 14);
+  // Corner sparks: 4 bright dots that flare with the pulse.
+  const s = 2 + 2 * pulse;
+  g.fillStyle(0xffffff, 0.6 + 0.4 * pulse);
+  g.fillCircle(x - 2, y - 2, s);
+  g.fillCircle(x + w + 2, y - 2, s);
+  g.fillCircle(x - 2, y + h + 2, s);
+  g.fillCircle(x + w + 2, y + h + 2, s);
   // Shine sweep: a bright band travelling left → right inside the meter.
   const sweep = ((time * 0.12) % (w + 60)) - 30;
   if (sweep >= 0 && sweep <= w - 8) {
