@@ -1,16 +1,29 @@
 // FIGHTING GODS — character select. P1 moves with A/D/W/S and confirms with
 // F; P2 moves with the arrows and confirms with K. Clicking a portrait picks
-// for the next unconfirmed player. The grid is built from FIGHTERS (12
-// playable); below it, LOCKED_FIGHTERS (15 water deities) show as grey
-// COMING SOON slots — visible, named, unselectable, never hidden.
-import { drawPortrait, drawLockedPortrait } from '../art.js';
-import { FIGHTERS, LOCKED_FIGHTERS } from '../fighters.js';
+// for the next unconfirmed player. The grid shows ONLY the 12 playable gods
+// (6x2, locked by design — the 15 locked water-deity slots are hidden so the
+// game reads as complete at a glance). Below the grid: the stage picker
+// (3 maps + RANDOM) and the mode buttons (2 PLAYERS / 1P VS CPU).
+import { drawPortrait } from '../art.js';
+import { FIGHTERS } from '../fighters.js';
+import { MAPS } from '../stage.js';
 
 const COLS = 6;
-const LOCK_COLS = 5;
+
+// Stage picker: 3 maps + RANDOM (default). Keys 3/4/5 pick a map, 0 random;
+// clicking an option works too. The pick rides to the fight scene as mapId.
+const MAP_OPTS = [
+  { id: 'random', key: '0', label: 'RANDOM' },
+  ...MAPS.map((m, i) => ({ id: m.id, key: String(i + 3), label: m.name })),
+];
 
 export class SelectScene extends Phaser.Scene {
   constructor() { super('select'); }
+
+  init(data) {
+    // Title can start select straight into VS CPU mode (key C / click).
+    this.startMode = (data && data.mode === 'cpu') ? 'cpu' : '2p';
+  }
 
   create() {
     this.add.rectangle(0, 0, 960, 540, 0x14101f).setOrigin(0);
@@ -18,7 +31,8 @@ export class SelectScene extends Phaser.Scene {
     this.p2 = 1;
     this.p1Locked = false;
     this.p2Locked = false;
-    this.mode = '2p';
+    this.mode = this.startMode || '2p';
+    this.mapId = 'random';
     this.cells = [];
 
     this.add.text(480, 22, 'CHOOSE YOUR GOD', {
@@ -51,67 +65,57 @@ export class SelectScene extends Phaser.Scene {
       this.cells.push({ f, i, x, y, cellW, cellH, frame, label });
     });
 
-    // Pick info: one compact line per player.
+    // Pick info: one compact line per player, with the explicit super chord
+    // (incl. the alt keys) so nobody has to guess how a super is done.
     this.infoText = this.add.text(480, 248, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffffff', align: 'center',
     }).setOrigin(0.5, 0);
 
-    // Locked water faction: 15 grey slots, 5 columns x 3 rows.
-    this.add.text(30, 286, 'WATER FACTION — COMING SOON', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#7fb8d8',
-    }).setOrigin(0, 0.5);
-    this.lockedNote = this.add.text(930, 286, '', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
-    }).setOrigin(1, 0.5);
-    const lockW = 176;
-    const lockH = 56;
-    const lx0 = 480 - (LOCK_COLS * lockW) / 2;
-    const ly0 = 300;
-    // One muted water tint per locked slot + the fighter's initial, so the
-    // 15 grey busts are distinguishable at a glance.
-    const LOCK_TINTS = [0x1f3a5e, 0x0e4d6b, 0x2a2356, 0x1f7a6d, 0x3a2a5e, 0x14405e, 0x2b4a6b, 0x1e3a4a, 0x3a2a4a, 0x0e3a4a, 0x2e4a5e, 0x1a2a3a, 0x2a3a5e, 0x1f4a5e, 0x2a2a4e];
-    LOCKED_FIGHTERS.forEach((f, i) => {
-      const col = i % LOCK_COLS;
-      const row = Math.floor(i / LOCK_COLS);
-      const x = lx0 + col * lockW;
-      const y = ly0 + row * lockH;
-      const pg = this.add.graphics();
-      drawLockedPortrait(pg, 40, LOCK_TINTS[i % LOCK_TINTS.length]);
-      pg.setPosition(x + 10, y + 8);
-      this.add.text(x + 30, y + 23, f.name[0], {
-        fontFamily: 'system-ui, sans-serif', fontSize: '15px', fontStyle: '900', color: '#ffffff',
-      }).setOrigin(0.5);
-      const label = this.add.text(x + 58, y + 18, f.name, {
-        fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontStyle: '700', color: '#8b93a3',
-      }).setOrigin(0, 0.5);
-      const sub = this.add.text(x + 58, y + 36, `${f.archetype} · LOCKED`, {
-        fontFamily: 'system-ui, sans-serif', fontSize: '9px', color: '#666c7d',
-        wordWrap: { width: lockW - 68 },
-      }).setOrigin(0, 0.5);
-      const zone = this.add.zone(x + lockW / 2, y + lockH / 2, lockW - 8, lockH - 8).setInteractive();
-      zone.on('pointerdown', () => {
-        this.lockedNote.setText(`${f.name} — COMING SOON, WATER FACTION`);
-      });
-      void label; void sub;
+    // Stage picker row: 3 maps + RANDOM, keys 0/3/4/5 or click.
+    this.mapTexts = [];
+    const mapParts = MAP_OPTS.map((o) => {
+      const t = this.add.text(0, 312, `[ ${o.key} · ${o.label} ]`, {
+        fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#b8bdd0',
+      }).setOrigin(0, 0.5).setInteractive();
+      t.on('pointerdown', () => this.setMap(o.id));
+      return t;
     });
+    const gap = 20;
+    const labelW = 56;
+    const totalW = labelW + mapParts.reduce((s, t) => s + t.width + gap, -gap);
+    let mx = 480 - totalW / 2;
+    this.add.text(mx, 312, 'STAGE:', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '900', color: '#ffd94a',
+    }).setOrigin(0, 0.5);
+    mx += labelW;
+    for (const t of mapParts) { t.setX(mx); mx += t.width + gap; this.mapTexts.push(t); }
 
-    // Bottom line: controls + mode + start state.
-    this.add.text(480, 484, 'P1: A/D choose · F lock in      P2: ←/→ choose · K lock in      Click a portrait to pick', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
-    }).setOrigin(0.5);
-    this.modeText = this.add.text(480, 500, '', {
+    // Mode buttons, big and clear: 2 PLAYERS or 1P VS CPU.
+    this.b2p = this.add.text(330, 366, '[ 1 · 2 PLAYERS ]', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '20px', fontStyle: '900', color: '#ffd94a',
+    }).setOrigin(0.5).setInteractive();
+    this.bcpu = this.add.text(630, 366, '[ 2 · 1P VS CPU ]', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '20px', fontStyle: '900', color: '#ffd94a',
+    }).setOrigin(0.5).setInteractive();
+    this.b2p.on('pointerdown', () => { this.mode = '2p'; this.refresh(); });
+    this.bcpu.on('pointerdown', () => { this.mode = 'cpu'; this.refresh(); });
+    this.modeText = this.add.text(480, 402, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#7fd4ff',
     }).setOrigin(0.5);
-    const b2p = this.add.text(330, 522, '[ 1 · 2 PLAYERS ]', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffd94a',
-    }).setOrigin(0.5).setInteractive();
-    const bcpu = this.add.text(630, 522, '[ 2 · VS CPU ]', {
-      fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffd94a',
-    }).setOrigin(0.5).setInteractive();
-    b2p.on('pointerdown', () => { this.mode = '2p'; this.refresh(); });
-    bcpu.on('pointerdown', () => { this.mode = 'cpu'; this.refresh(); });
     this.input.keyboard.on('keydown-ONE', () => { this.mode = '2p'; this.refresh(); });
     this.input.keyboard.on('keydown-TWO', () => { this.mode = 'cpu'; this.refresh(); });
+    this.input.keyboard.on('keydown-ZERO', () => this.setMap('random'));
+    this.input.keyboard.on('keydown-THREE', () => this.setMap('sky-palace'));
+    this.input.keyboard.on('keydown-FOUR', () => this.setMap('volcano'));
+    this.input.keyboard.on('keydown-FIVE', () => this.setMap('storm-ocean'));
+
+    // Bottom line: controls + stage keys + start state.
+    this.add.text(480, 484, 'P1: A/D choose · F lock in      P2: ←/→ choose · K lock in      3/4/5 stage · 0 random      Click a portrait to pick', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#b8bdd0',
+    }).setOrigin(0.5);
+    this.add.text(480, 506, 'SUPER: P1 H+G or Space · P2 ;+L or Shift/Enter — at MAX meter · R rematch after KO', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: '700', color: '#ffd94a',
+    }).setOrigin(0.5);
 
     this.input.keyboard.on('keydown', (e) => this.onKey(e));
     this.refresh();
@@ -139,11 +143,16 @@ export class SelectScene extends Phaser.Scene {
     this.refresh();
   }
 
+  setMap(id) {
+    this.mapId = id;
+    this.refresh();
+  }
+
   maybeStart() {
     if (this.p1Locked && this.p2Locked && this.p1 !== this.p2) {
       this.time.delayedCall(250, () => {
         this.scene.start('fight', {
-          p1Id: FIGHTERS[this.p1].id, p2Id: FIGHTERS[this.p2].id, mode: this.mode,
+          p1Id: FIGHTERS[this.p1].id, p2Id: FIGHTERS[this.p2].id, mode: this.mode, mapId: this.mapId,
         });
       });
     }
@@ -165,12 +174,23 @@ export class SelectScene extends Phaser.Scene {
       c.label.setColor(isP1 || isP2 ? '#ffd94a' : '#ffffff');
     }
     if (this.p1Locked && this.p2Locked && this.p1 === this.p2) this.p2Locked = false;
-    const line = (tag, locked, f) =>
-      `${tag} ${locked ? '✓' : '›'} ${f.name} — ${f.archetype} · ${f.specials.map((s) => s.name).join(' · ')} · SUPER: ${f.super.name}`;
-    this.infoText.setText(`${line('P1', this.p1Locked, f1)}\n${line('P2', this.p2Locked, f2)}`);
+    const line = (tag, locked, f, chord) =>
+      `${tag} ${locked ? '✓' : '›'} ${f.name} — ${f.archetype} · ${f.specials.map((s) => s.name).join(' · ')} · SUPER: ${f.super.name} (${chord} at MAX)`;
+    this.infoText.setText(`${line('P1', this.p1Locked, f1, 'H+G / Space')}\n${line('P2', this.p2Locked, f2, ';+L / Shift / Enter')}`);
     const ready = this.p1Locked && this.p2Locked && this.p1 !== this.p2;
     this.modeText.setText(
-      `${this.mode === '2p' ? 'MODE: 2 PLAYERS' : 'MODE: VS CPU — PRACTICE'}${ready ? '   ·   FIGHT!' : '   ·   Lock in both gods to fight'}`,
+      `${this.mode === '2p' ? 'MODE: 2 PLAYERS' : 'MODE: 1P VS CPU'}${ready ? '   ·   FIGHT!' : '   ·   Lock in both gods to fight'}`,
     );
+    // Mode buttons: picked mode gold, the other grey.
+    if (this.b2p && this.bcpu) {
+      this.b2p.setColor(this.mode === '2p' ? '#ffd94a' : '#b8bdd0');
+      this.bcpu.setColor(this.mode === 'cpu' ? '#ffd94a' : '#b8bdd0');
+    }
+    // Stage picker highlight: picked map gold, the rest grey.
+    if (this.mapTexts) {
+      this.mapTexts.forEach((t, i) => {
+        t.setColor(MAP_OPTS[i].id === this.mapId ? '#ffd94a' : '#b8bdd0');
+      });
+    }
   }
 }

@@ -1,0 +1,196 @@
+// FIGHTING GODS — hit / block / super / KO effects (KOF-max upgrade).
+// All helpers draw into a Phaser Graphics object (or drive a scene tween /
+// flash rect) and are called ONLY from real rules events in scenes/fight.js
+// — never painted on for a screenshot. All procedural, no image files.
+import { ARENA } from './fighters.js';
+
+// Deterministic per-spark hash in [0, 1): debris flies the same way every
+// frame of one spark's life, so a frozen screenshot frame stays coherent.
+function hash01(n) {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+// ---- hit spark: multi-ray star + glow ring + flying debris ----
+// spark: { x, y, t, life, big, color, seed }
+export function drawHitSpark(fx, s) {
+  const a = 1 - s.t / s.life;
+  const r = 6 + s.t * (s.big ? 2.6 : 1.5);
+  // Glow ring, expanding.
+  fx.lineStyle(s.big ? 4 : 3, s.color, a * 0.9);
+  fx.strokeCircle(s.x, s.y, r * 0.9);
+  // Multi-ray star: 8 rays for a big hit, 6 otherwise.
+  const rays = s.big ? 8 : 6;
+  fx.lineStyle(s.big ? 4 : 3, s.color, a);
+  for (let k = 0; k < rays; k += 1) {
+    const ang = (k / rays) * Math.PI * 2 + s.t * 0.2;
+    const len = r * (k % 2 === 0 ? 1.15 : 0.8);
+    fx.lineBetween(s.x, s.y, s.x + Math.cos(ang) * len, s.y + Math.sin(ang) * len);
+  }
+  // Debris: 7 shards flying outward, slowing as the spark ages.
+  const seed = s.seed ?? 0;
+  for (let k = 0; k < 7; k += 1) {
+    const ang = hash01(seed + k * 13) * Math.PI * 2;
+    const speed = 2.2 + hash01(seed + k * 29) * (s.big ? 3.4 : 2.2);
+    const d = s.t * speed;
+    const dx = s.x + Math.cos(ang) * d;
+    const dy = s.y + Math.sin(ang) * d + s.t * s.t * 0.06; // slight gravity
+    fx.fillStyle(k % 2 === 0 ? s.color : 0xffffff, a);
+    fx.fillCircle(dx, dy, 2.5);
+  }
+  // White-hot core.
+  fx.fillStyle(0xffffff, a);
+  fx.fillCircle(s.x, s.y, s.big ? 6 : 4);
+  fx.fillStyle(s.color, a * 0.7);
+  fx.fillCircle(s.x, s.y, s.big ? 3 : 2);
+}
+
+// ---- block spark: sharper blue cross + arc + bursting blue debris ----
+// A blue burst, not a plain flash, so a successful block reads instantly.
+export function drawBlockSpark(fx, s) {
+  const a = 1 - s.t / s.life;
+  const r = 5 + s.t * 1.8;
+  // Expanding blue ring.
+  fx.lineStyle(3, 0x7fd4ff, a * 0.9);
+  fx.strokeCircle(s.x, s.y, r * 1.1);
+  fx.lineStyle(4, 0x7fd4ff, a);
+  fx.lineBetween(s.x - r, s.y, s.x + r, s.y);
+  fx.lineBetween(s.x, s.y - r, s.x, s.y + r);
+  fx.lineStyle(3, 0xffffff, a * 0.9);
+  fx.lineBetween(s.x - r * 0.6, s.y - r * 0.6, s.x + r * 0.6, s.y + r * 0.6);
+  fx.lineBetween(s.x - r * 0.6, s.y + r * 0.6, s.x + r * 0.6, s.y - r * 0.6);
+  // Deflect arc on the defender's side.
+  fx.lineStyle(2, 0xbfe8ff, a * 0.8);
+  fx.strokeEllipse(s.x, s.y, r * 1.6, r * 1.1);
+  // Blue debris shards bursting outward.
+  const seed = s.seed ?? 0;
+  for (let k = 0; k < 5; k += 1) {
+    const ang = hash01(seed + k * 19) * Math.PI * 2;
+    const speed = 2 + hash01(seed + k * 23) * 2.4;
+    const d = s.t * speed;
+    fx.fillStyle(k % 2 === 0 ? 0x7fd4ff : 0xffffff, a);
+    fx.fillCircle(s.x + Math.cos(ang) * d, s.y + Math.sin(ang) * d, 2.5);
+  }
+  fx.fillStyle(0xffffff, a);
+  fx.fillCircle(s.x, s.y, 3);
+}
+
+// ---- super flash: white flash + gold vignette that fades ----
+// vignetteG is a dedicated Graphics object owned by the scene (drawn above
+// the fighters, below the HUD text).
+export function superFlash(scene, flashRect, vignetteG) {
+  flashRect.setAlpha(0.6);
+  scene.tweens.add({ targets: flashRect, alpha: 0, duration: 420 });
+  if (!vignetteG) return;
+  vignetteG.clear();
+  const W = ARENA.width, H = ARENA.height, B = 26;
+  vignetteG.fillStyle(0xffd94a, 0.55);
+  vignetteG.fillRect(0, 0, W, B);
+  vignetteG.fillRect(0, H - B, W, B);
+  vignetteG.fillRect(0, 0, B, H);
+  vignetteG.fillRect(W - B, 0, B, H);
+  vignetteG.fillStyle(0xffd94a, 0.25);
+  vignetteG.fillRect(0, B, W, 10);
+  vignetteG.fillRect(0, H - B - 10, W, 10);
+  scene.tweens.add({ targets: vignetteG, alpha: 0, duration: 650, onComplete: () => vignetteG.clear() });
+}
+
+// ---- KO burst: expanding double ring + debris, drawn at the KO spot ----
+// burst: { x, y, t, life } — t advances in the scene update (frozen on shots).
+export function drawKoBurst(fx, b) {
+  const p = Math.min(1, b.t / b.life);
+  const a = 1 - p;
+  fx.lineStyle(6, 0xffd94a, a);
+  fx.strokeCircle(b.x, b.y, 12 + p * 130);
+  fx.lineStyle(3, 0xffffff, a * 0.9);
+  fx.strokeCircle(b.x, b.y, 8 + p * 90);
+  const seed = 777;
+  for (let k = 0; k < 10; k += 1) {
+    const ang = hash01(seed + k * 17) * Math.PI * 2;
+    const speed = 3 + hash01(seed + k * 31) * 5;
+    const d = b.t * speed;
+    fx.fillStyle(k % 2 === 0 ? 0xffd94a : 0xff5a4a, a);
+    fx.fillCircle(b.x + Math.cos(ang) * d, b.y + Math.sin(ang) * d + b.t * b.t * 0.05, 3);
+  }
+}
+
+// ---- super energy column + ground wave ----
+// column: { x, t, life } — a glowing vertical beam that grows up from the
+// ground at the super's spot, full screen height at its peak.
+// wave: { x, t, life } — a blue-white shockwave spreading along the ground.
+export function drawEnergyColumn(fx, c) {
+  const p = Math.min(1, c.t / c.life); // 0 → 1
+  const a = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
+  const h = (ARENA.groundY - 0) * (0.25 + 0.75 * Math.min(1, p * 1.6));
+  const top = ARENA.groundY - h;
+  const wob = Math.sin(c.t * 0.9) * 3;
+  fx.fillStyle(0xffd94a, 0.28 * a);
+  fx.fillRect(c.x - 34 + wob, top, 68, h);
+  fx.fillStyle(0xfff6a8, 0.5 * a);
+  fx.fillRect(c.x - 18 + wob, top, 36, h);
+  fx.fillStyle(0xffffff, 0.85 * a);
+  fx.fillRect(c.x - 7 + wob, top, 14, h);
+  // Base flare where the column meets the ground.
+  fx.fillStyle(0xffe9a8, 0.7 * a);
+  fx.fillEllipse(c.x, ARENA.groundY - 4, 90, 16);
+}
+
+export function drawGroundWave(fx, w) {
+  const p = Math.min(1, w.t / w.life);
+  const a = 1 - p;
+  const rx = 24 + p * 190;
+  fx.lineStyle(5, 0x9fe8ff, a * 0.9);
+  fx.strokeEllipse(w.x, ARENA.groundY - 2, rx * 2, 26);
+  fx.lineStyle(3, 0xffffff, a * 0.8);
+  fx.strokeEllipse(w.x, ARENA.groundY - 2, rx * 1.6, 18);
+}
+
+// ---- knockdown impact ring + dust ----
+// ring: { x, y (ground), t, life } — a yellow ring expanding on the floor
+// where a fighter just went down, with dust puffs kicked up.
+export function drawImpactRing(fx, r) {
+  const p = Math.min(1, r.t / r.life);
+  const a = 1 - p;
+  const rx = 10 + p * 110;
+  fx.lineStyle(5, 0xffd94a, a);
+  fx.strokeEllipse(r.x, r.y - 2, rx * 2, 22);
+  fx.lineStyle(2, 0xffffff, a * 0.7);
+  fx.strokeEllipse(r.x, r.y - 2, rx * 1.5, 15);
+  // Dust: small tan puffs drifting up and out from the impact point.
+  const seed = 4242;
+  for (let k = 0; k < 6; k += 1) {
+    const ang = hash01(seed + k * 13) * Math.PI * 2;
+    const d = r.t * (1.2 + hash01(seed + k * 29) * 1.6);
+    fx.fillStyle(0xc9a06a, a * 0.8);
+    fx.fillCircle(r.x + Math.cos(ang) * d, r.y - 6 - r.t * 0.8 - hash01(seed + k) * 8, 3.5);
+  }
+}
+
+// ---- jump trail: fading blue streak under an airborne fighter's feet ----
+export function drawJumpTrail(fx, f, time) {
+  const GY = ARENA.groundY;
+  const height = GY - f.y; // px above the ground
+  if (height < 8) return;
+  const strength = Math.min(1, height / 90);
+  const sway = Math.sin(time * 0.02 + f.x * 0.05) * 3;
+  fx.fillStyle(0x7fd4ff, 0.28 * strength);
+  fx.fillEllipse(f.x + sway, f.y + 24, 26, 34);
+  fx.fillStyle(0xbfe8ff, 0.4 * strength);
+  fx.fillEllipse(f.x + sway, f.y + 16, 14, 22);
+  fx.fillStyle(0xffffff, 0.5 * strength);
+  fx.fillEllipse(f.x + sway, f.y + 8, 7, 12);
+}
+// Drawn around the meter rect (x, y, w, h) while that fighter is MAX.
+export function drawMeterGlow(g, x, y, w, h, time) {
+  const pulse = 0.55 + 0.45 * Math.sin(time * 0.02);
+  g.lineStyle(3, 0xffd94a, 0.5 + 0.5 * pulse);
+  g.strokeRect(x - 2, y - 2, w + 4, h + 4);
+  g.lineStyle(1, 0xffffff, 0.35 + 0.35 * pulse);
+  g.strokeRect(x - 4, y - 4, w + 8, h + 8);
+  // Shine sweep: a bright band travelling left → right inside the meter.
+  const sweep = ((time * 0.12) % (w + 60)) - 30;
+  if (sweep >= 0 && sweep <= w - 8) {
+    g.fillStyle(0xffffff, 0.4);
+    g.fillRect(x + sweep, y + 1, 8, h - 2);
+  }
+}

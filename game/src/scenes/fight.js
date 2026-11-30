@@ -5,7 +5,9 @@
 // events — never painted on for a screenshot.
 import { ARENA, ROUND_SECONDS, METER_MAX } from '../fighters.js';
 import { createMatch, stepMatch, rematch, cpuInput } from '../rules/fight.js';
-import { drawStage, drawCrowd, drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
+import { drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
+import { drawStageRich, drawCrowdRich, pickRandomMap, isValidMapId } from '../stage.js';
+import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, superFlash } from '../effects.js';
 import { createInputTracker, P1_KEYS, P2_KEYS } from '../input.js';
 import { stageShot } from '../shots.js';
 
@@ -19,6 +21,9 @@ export class FightScene extends Phaser.Scene {
     this.p2Id = data.p2Id || 'thor';
     this.mode = data.mode || '2p';
     this.shot = data.shot || null; // 'fight' | 'ko' | null
+    // Map: the select screen passes the picked mapId ('random' = roll here);
+    // ?map=<id> in main.js does the same for staged shots. No mapId → roll.
+    this.mapId = isValidMapId(data.mapId) ? data.mapId : pickRandomMap();
   }
 
   create() {
@@ -29,12 +34,19 @@ export class FightScene extends Phaser.Scene {
     this.paused = false;
     this.frozen = false;
     this.sparks = [];
+    this.koBursts = [];
+    this.energyCols = []; // super energy columns { x, t, life }
+    this.groundWaves = []; // blue-white ground shockwaves { x, t, life }
+    this.impactRings = []; // knockdown rings { x, y, t, life }
+    this.prevStates = ['', '']; // for detecting the transition into 'down'
     this.excitement = 0;
+    this.hitStop = 0; // KOF-max experiment: freeze frames on heavy/super hits
+    this.crowdWaveT = -1; // ms clock of the last big-hit cheer wave, -1 = none
     this.shotReadySent = false;
 
-    // Stage + crowd (static layer + animated crowd layer).
+    // Stage (redrawn every frame: clouds drift, torches flicker) + crowd.
     this.stageG = this.add.graphics();
-    drawStage(this.stageG);
+    drawStageRich(this.stageG, this.mapId, 0);
     this.crowdG = this.add.graphics();
 
     // Fighters: one container + graphics each, mirrored by facing.
@@ -46,6 +58,7 @@ export class FightScene extends Phaser.Scene {
     });
     this.fxG = this.add.graphics();
     this.flashRect = this.add.rectangle(0, 0, ARENA.width, ARENA.height, 0xffffff, 0).setOrigin(0);
+    this.vignetteG = this.add.graphics(); // gold vignette for super flash
 
     // HUD.
     this.hudG = this.add.graphics();
@@ -74,7 +87,7 @@ export class FightScene extends Phaser.Scene {
     this.subText = this.add.text(480, 300, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '20px', color: '#ffffff', align: 'center',
     }).setOrigin(0.5).setStroke('#1c1430', 6);
-    this.helpText = this.add.text(480, 528, 'P1: WASD + F/G/H    ·    P2: ←→↑↓ + K/L/;    ·    S / ↓ block    ·    Esc pause    ·    M mute', {
+    this.helpText = this.add.text(480, 528, 'P1: WASD+F/G/H · SUPER H+G/Space · P2: ←→↑↓+K/L/; · SUPER ;+L/Shift · S/↓ block · R rematch · Esc pause · M mute', {
       fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#d8dce8',
     }).setOrigin(0.5);
     this.pauseText = this.add.text(480, 270, 'PAUSED — Esc to resume', {
@@ -82,16 +95,53 @@ export class FightScene extends Phaser.Scene {
     }).setOrigin(0.5).setVisible(false);
     this.time.delayedCall(5000, () => { if (this.helpText) this.helpText.setVisible(false); });
 
+    // Alt-super keys (QA detail: P1 Space, P2 Shift/Enter). input.js only
+    // knows the H+G / ;+L chords, so the alt keys are edged here and OR-ed
+    // into the step inputs in update(). Space/Shift/Enter do nothing else
+    // in this scene, so they cannot trigger a menu mid-match. Event-driven
+    // (not polled): a fast tap can fall between two frames, and polling
+    // would miss it entirely.
+    this.altSuperQ = [false, false];
+    this.input.keyboard.on('keydown-SPACE', () => { this.altSuperQ[0] = true; });
+    this.input.keyboard.on('keydown-SHIFT', () => { this.altSuperQ[1] = true; });
+    this.input.keyboard.on('keydown-ENTER', () => { this.altSuperQ[1] = true; });
+    this.frameNo = 0;
+    this.slowMo = 0; // KO slow-mo: frames left of 1-in-3 stepping
+    this.endAt = 0; // ms clock when the end screen became actionable (guard)
+    this.prevPhase = ''; // for detecting the flip into matchEnd
+
+    // CPU opponent: the kof-cpu module (rules/cpu.js, createCpuController)
+    // loads async when present; until then the built-in cpuInput fallback
+    // drives P2, so CPU mode always works. (Static import is impossible
+    // here: cpu.js lives on the kof-cpu branch and is NOT part of this
+    // branch until merge — a static import would break the game now.)
+    this.cpu = null;
+    this.cpuRound = 1;
+    if (this.mode === 'cpu') {
+      import('../rules/cpu.js').then((m) => {
+        this.cpu = m.createCpuController();
+        this.cpu.reset();
+      }).catch(() => { /* fallback: cpuInput from rules/fight.js */ });
+    }
+
+    // Rematch button (big, clickable) on the end screen — hidden until
+    // matchEnd. The 500ms end-screen guard applies to it too.
+    this.rematchPlate = this.add.graphics().setVisible(false);
+    this.rematchBtn = this.add.text(480, 392, '▶  REMATCH  (R)', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '26px', fontStyle: '900', color: '#1c1430',
+    }).setOrigin(0.5).setVisible(false).setInteractive({ useHandCursor: true });
+    this.rematchBtn.on('pointerdown', () => this.tryRematch());
+
     this.input.keyboard.on('keydown-ESC', () => {
       if (this.match.phase === 'matchEnd') { this.scene.start('title'); return; }
       this.paused = !this.paused;
       this.pauseText.setVisible(this.paused);
     });
     this.input.keyboard.on('keydown-R', () => {
-      if (this.match.phase === 'matchEnd') this.scene.restart({ p1Id: this.p1Id, p2Id: this.p2Id, mode: this.mode });
+      if (this.match.phase === 'matchEnd') this.tryRematch();
     });
     this.input.keyboard.on('keydown-T', () => {
-      if (this.match.phase === 'matchEnd') this.scene.start('select');
+      if (this.match.phase === 'matchEnd' && this.endGuardOk()) this.scene.start('select');
     });
     this.input.keyboard.on('keydown-M', () => { if (this.game.audio) this.game.audio.toggleMute(); });
 
@@ -114,6 +164,12 @@ export class FightScene extends Phaser.Scene {
         if (this.match.phase === 'matchEnd' && this.match.matchWinner >= 0) {
           const w = this.match.fighters[this.match.matchWinner];
           this.subText.setText(`${w.def.name} — ${w.def.title}\nR rematch · T select · Esc title`);
+          // Frozen KO burst at the downed loser's spot (real KO position),
+          // plus the knockdown impact ring mid-bloom.
+          const loser = this.match.fighters[1 - this.match.matchWinner];
+          this.koBursts.push({ x: loser.x, y: loser.y - 60, t: 16, life: 40 });
+          this.impactRings.push({ x: loser.x, y: ARENA.groundY, t: 12, life: 26 });
+          this.crowdWaveT = this.time.now - 350; // cheer wave mid-spread
         }
         this.helpText.setVisible(false);
       }
@@ -126,6 +182,33 @@ export class FightScene extends Phaser.Scene {
     window.__shotReady = false;
   }
 
+  // End-screen input guard (QA detail 2): R / T / click in the first 500ms
+  // after the end screen appears are ignored — a key still held from the
+  // last combo must not instantly rematch or leave.
+  endGuardOk() {
+    return !this.endAt || this.time.now - this.endAt >= 500;
+  }
+
+  tryRematch() {
+    if (this.match.phase === 'matchEnd' && this.endGuardOk()) {
+      this.scene.restart({ p1Id: this.p1Id, p2Id: this.p2Id, mode: this.mode, mapId: this.mapId });
+    }
+  }
+
+  // Hit-stop frames (unified rev-2 numbers): light 3, heavy 4-6, super 6-8;
+  // block: light 3, heavy 4, super 6. The rules builder attaches kind +
+  // heavy to hit/block events when available; otherwise fall back on the
+  // event's big flag (dmg >= 70), and to 4 frames with no info at all.
+  hitStopFor(e, kind) {
+    if (e.kind === 'light') return 3;
+    if (e.kind === 'heavy') return kind === 'block' ? 4 : 5;
+    if (e.kind === 'super') return kind === 'block' ? 6 : 7;
+    if (e.heavy === true) return kind === 'block' ? 4 : 5;
+    if (e.heavy === false) return 3;
+    if (kind === 'block') return 4;
+    return e.big ? 5 : 3;
+  }
+
   drainEvents() {
     const audio = this.game.audio;
     for (const e of this.match.events) {
@@ -135,34 +218,50 @@ export class FightScene extends Phaser.Scene {
         if (audio) audio.announce();
         this.time.delayedCall(900, () => { if (this.announceText.text === e.text) this.announceText.setText(''); });
       } else if (e.type === 'hit') {
-        this.sparks.push({ x: e.x, y: e.y, t: 0, life: 14, big: e.big, color: 0xffd94a });
+        this.sparks.push({ x: e.x, y: e.y, t: 0, life: 14, big: e.big, color: 0xffd94a, kind: 'hit', seed: (e.x * 31 + e.y * 17) | 0 });
         this.excitement = Math.min(1, this.excitement + (e.big ? 0.5 : 0.25));
         if (audio) audio.hit(e.big);
-        if (e.big) this.cameras.main.shake(90, 0.004);
+        if (e.big) {
+          this.cameras.main.shake(90, 0.004);
+          this.crowdWaveT = this.time.now;
+        }
+        this.hitStop = this.hitStopFor(e, 'hit');
       } else if (e.type === 'block') {
-        this.sparks.push({ x: e.x, y: e.y, t: 0, life: 10, big: false, color: 0x7fd4ff });
+        this.sparks.push({ x: e.x, y: e.y, t: 0, life: 10, big: false, color: 0x7fd4ff, kind: 'block', seed: (e.x * 31 + e.y * 17) | 0 });
+        this.hitStop = this.hitStopFor(e, 'block');
         if (audio) audio.block();
       } else if (e.type === 'counter') {
-        this.sparks.push({ x: e.x, y: e.y, t: 0, life: 18, big: true, color: 0x7fd4ff });
+        this.sparks.push({ x: e.x, y: e.y, t: 0, life: 18, big: true, color: 0x7fd4ff, kind: 'hit', seed: (e.x * 31 + e.y * 17) | 0 });
         this.excitement = 1;
+        this.hitStop = 5;
+        this.crowdWaveT = this.time.now;
         if (audio) audio.super();
       } else if (e.type === 'super') {
-        this.flashRect.setAlpha(0.55);
-        this.tweens.add({ targets: this.flashRect, alpha: 0, duration: 400 });
+        superFlash(this, this.flashRect, this.vignetteG);
+        // Energy column + ground wave at the supering fighter's spot.
+        const sx = this.match.fighters[e.by] ? this.match.fighters[e.by].x : 480;
+        this.energyCols.push({ x: sx, t: 0, life: 36 });
+        this.groundWaves.push({ x: sx, t: 0, life: 30 });
         this.announceText.setText(e.name.toUpperCase() + '!');
         this.time.delayedCall(900, () => { if (this.match.phase === 'fight') this.announceText.setText(''); });
         this.excitement = 1;
+        this.hitStop = 7; // super hit-stop: 6-8 frames (mid value)
+        this.crowdWaveT = this.time.now;
         this.cameras.main.shake(220, 0.008);
         if (audio) audio.super();
       } else if (e.type === 'lightning') {
-        this.sparks.push({ x: e.x, y: 120, t: 0, life: 12, big: true, color: 0x9fe8ff, bolt: true });
+        this.sparks.push({ x: e.x, y: 120, t: 0, life: 12, big: true, color: 0x9fe8ff, kind: 'bolt', seed: 0 });
         if (audio) audio.hit(true);
       } else if (e.type === 'telegraph') {
-        this.sparks.push({ x: e.x, y: ARENA.groundY - 4, t: 0, life: 12, big: false, color: 0xff5a4a, mark: true });
+        this.sparks.push({ x: e.x, y: ARENA.groundY - 4, t: 0, life: 12, big: false, color: 0xff5a4a, kind: 'mark', seed: 0 });
       } else if (e.type === 'ko' || e.type === 'roundEnd') {
         if (e.type === 'ko') {
           this.announceText.setText('K.O.!');
           this.excitement = 1;
+          this.crowdWaveT = this.time.now;
+          this.slowMo = 45; // KO slow-mo: ~0.75s of 1-in-3 stepping
+          const loser = this.match.fighters[1 - e.by];
+          this.koBursts.push({ x: loser.x, y: loser.y - 60, t: 0, life: 40 });
           this.cameras.main.shake(300, 0.01);
           if (audio) audio.ko();
         }
@@ -170,6 +269,9 @@ export class FightScene extends Phaser.Scene {
         const w = this.match.fighters[e.winner];
         this.announceText.setText('WINNER');
         this.subText.setText(`${w.def.name} — ${w.def.title}\nR rematch · T select · Esc title`);
+        // NOTE: the Rematch button + 500ms guard are NOT armed here: this
+        // event fires during roundEnd, ~150 frames before phase actually
+        // flips to matchEnd. They arm in update() on the flip instead.
       } else if (e.type === 'jump') {
         if (audio) audio.jump();
       }
@@ -187,33 +289,101 @@ export class FightScene extends Phaser.Scene {
     if (!this.match) return;
     const audio = this.game.audio;
     if (audio) audio.unlock();
-    // Crowd always animates.
+    // Stage redraws every frame (clouds drift, torches flicker); crowd too.
+    this.stageG.clear();
+    drawStageRich(this.stageG, this.mapId, this.frozen ? 0 : time);
+    const waveAge = this.crowdWaveT >= 0 ? (time - this.crowdWaveT) / 1000 : -1;
     this.crowdG.clear();
-    drawCrowd(this.crowdG, this.excitement, time);
+    drawCrowdRich(this.crowdG, this.mapId, this.excitement, time, waveAge);
     if (this.excitement > 0) this.excitement = Math.max(0, this.excitement - 0.004);
 
+    this.frameNo += 1;
+    // CPU reset on a new round (round-number check, per the kof-cpu
+    // integration note): the controller re-reads the matchup each round.
+    if (this.cpu && this.match && this.match.round !== this.cpuRound) {
+      this.cpuRound = this.match.round;
+      this.cpu.reset();
+    }
     if (!this.paused && !this.frozen) {
-      this.acc += Math.min(delta / 1000, 0.1);
-      while (this.acc >= STEP) {
-        this.acc -= STEP;
-        const inputs = [
-          this.tracker.read(P1_KEYS, this.match.fighters[0].facing),
-          this.mode === 'cpu'
-            ? cpuInput(this.match, 1)
-            : this.tracker.read(P2_KEYS, this.match.fighters[1].facing),
-        ];
-        stepMatch(this.match, inputs);
-        this.drainEvents();
-        this.tracker.endFrame();
+      // Alt-super edges, once per frame: Space = P1 super, Shift/Enter =
+      // P2 super. Queued by the keydown handlers above; consumed here and
+      // OR-ed into the step inputs below (the rules still gate the super
+      // on a full meter, exactly like the chord).
+      const altSuper = this.altSuperQ;
+      this.altSuperQ = [false, false];
+
+      if (this.hitStop > 0) {
+        // Hit-stop: freeze the rules (and the timer with them) for a few
+        // frames on a hit / block / super. Draws keep running.
+        this.hitStop -= 1;
+        this.acc = 0;
+      } else {
+        this.acc += Math.min(delta / 1000, 0.1);
+        // KO slow-mo: while slowMo runs, step only 1 frame in 3.
+        const slowFrame = this.slowMo > 0;
+        if (slowFrame) this.slowMo -= 1;
+        if (!slowFrame || this.frameNo % 3 === 0) {
+          while (this.acc >= STEP && this.hitStop === 0) {
+            this.acc -= STEP;
+            const inputs = [
+              this.tracker.read(P1_KEYS, this.match.fighters[0].facing),
+              this.mode === 'cpu'
+                ? (this.cpu ? this.cpu.nextInput(this.match, 1) : cpuInput(this.match, 1))
+                : this.tracker.read(P2_KEYS, this.match.fighters[1].facing),
+            ];
+            if (altSuper[0]) inputs[0].super = true;
+            // P2 alt keys are human keys: only in 2P mode, never in CPU mode.
+            if (altSuper[1] && this.mode !== 'cpu') inputs[1].super = true;
+            stepMatch(this.match, inputs);
+            this.drainEvents();
+            this.tracker.endFrame();
+          }
+        } else {
+          this.acc = 0; // skipped slow-mo frame: drop backlog, no catch-up burst
+        }
       }
     }
 
-    // Sparks age — except on a frozen screenshot frame, where the real hit
-    // spark from the staged hit must stay visible for the capture.
+    // Sparks + KO bursts + energy columns + ground waves + impact rings age
+    // — except on a frozen screenshot frame, where the real hit spark from
+    // the staged hit must stay visible.
     if (!this.frozen) {
       for (const s of this.sparks) s.t += 1;
       this.sparks = this.sparks.filter((s) => s.t < s.life);
+      for (const b of this.koBursts) b.t += 1;
+      this.koBursts = this.koBursts.filter((b) => b.t < b.life);
+      for (const c of this.energyCols) c.t += 1;
+      this.energyCols = this.energyCols.filter((c) => c.t < c.life);
+      for (const w of this.groundWaves) w.t += 1;
+      this.groundWaves = this.groundWaves.filter((w) => w.t < w.life);
+      for (const r of this.impactRings) r.t += 1;
+      this.impactRings = this.impactRings.filter((r) => r.t < r.life);
+      // Knockdown detection: a fighter entering 'down' kicks up a ring.
+      this.match.fighters.forEach((f, i) => {
+        if (f.state === 'down' && this.prevStates[i] !== 'down') {
+          this.impactRings.push({ x: f.x, y: ARENA.groundY, t: 0, life: 26 });
+        }
+        this.prevStates[i] = f.state;
+      });
     }
+
+    // End screen becomes actionable when phase flips to matchEnd (the
+    // matchEnd EVENT fires ~150 frames earlier, during roundEnd): anchor
+    // the 500ms input guard here, and only now show the Rematch button
+    // (big, gold plate, under the splash). Frozen KO shots never show it.
+    if (this.match.phase === 'matchEnd' && this.prevPhase !== 'matchEnd') {
+      this.endAt = this.time.now;
+      if (!this.frozen) {
+        this.rematchPlate.clear();
+        this.rematchPlate.fillStyle(0xffd94a, 1);
+        this.rematchPlate.fillRoundedRect(480 - 130, 372, 260, 42, 10);
+        this.rematchPlate.lineStyle(3, 0xffffff, 0.9);
+        this.rematchPlate.strokeRoundedRect(480 - 130, 372, 260, 42, 10);
+        this.rematchPlate.setVisible(true);
+        this.rematchBtn.setVisible(true);
+      }
+    }
+    this.prevPhase = this.match.phase;
 
     // Draw fighters (scaled up slightly so they read at a glance).
     this.match.fighters.forEach((f, i) => {
@@ -246,23 +416,38 @@ export class FightScene extends Phaser.Scene {
     }
     for (const s of this.sparks) {
       const a = 1 - s.t / s.life;
-      if (s.bolt) {
+      if (s.kind === 'bolt') {
         fx.lineStyle(4, s.color, a);
         fx.lineBetween(s.x - 10, 0, s.x + 6, ARENA.groundY);
         fx.lineStyle(2, 0xffffff, a);
         fx.lineBetween(s.x + 10, 0, s.x - 6, ARENA.groundY);
-      } else if (s.mark) {
+      } else if (s.kind === 'mark') {
         fx.fillStyle(s.color, a);
         fx.fillTriangle(s.x - 14, ARENA.groundY, s.x + 14, ARENA.groundY, s.x, ARENA.groundY - 40);
+      } else if (s.kind === 'block') {
+        drawBlockSpark(fx, s);
       } else {
-        const r = 6 + s.t * (s.big ? 2.4 : 1.4);
-        fx.lineStyle(3, s.color, a);
-        for (let k = 0; k < 6; k += 1) {
-          const ang = (k / 6) * Math.PI * 2 + s.t * 0.2;
-          fx.lineBetween(s.x, s.y, s.x + Math.cos(ang) * r, s.y + Math.sin(ang) * r);
-        }
-        fx.fillStyle(0xffffff, a);
-        fx.fillCircle(s.x, s.y, 4);
+        drawHitSpark(fx, s);
+      }
+    }
+    for (const b of this.koBursts) drawKoBurst(fx, b);
+    for (const c of this.energyCols) drawEnergyColumn(fx, c);
+    for (const w of this.groundWaves) drawGroundWave(fx, w);
+    for (const r of this.impactRings) drawImpactRing(fx, r);
+    // Blue energy trails under airborne fighters' feet.
+    for (const f of this.match.fighters) drawJumpTrail(fx, f, time);
+    // Attack-range brackets (hitbox overlay): a faint ground bracket
+    // showing an active attack's reach — gold on active frames, faint
+    // white during windup/recovery. Full-screen supers (range 999) skip.
+    for (const f of this.match.fighters) {
+      if (f.state === 'attack' && f.attack && f.attack.range && f.attack.range < 900) {
+        const active = f.attackT >= f.attack.startup
+          && f.attackT < f.attack.startup + f.attack.active;
+        const x0 = f.x + f.facing * 20;
+        const x1 = f.x + f.facing * f.attack.range;
+        fx.lineStyle(2, active ? 0xffd94a : 0xffffff, active ? 0.8 : 0.3);
+        fx.lineBetween(x0, ARENA.groundY - 2, x1, ARENA.groundY - 2);
+        fx.lineBetween(x1, ARENA.groundY - 10, x1, ARENA.groundY + 4);
       }
     }
     this.drawHud(time);
@@ -276,13 +461,29 @@ export class FightScene extends Phaser.Scene {
     const g = this.hudG;
     g.clear();
     const [f1, f2] = this.match.fighters;
-    // Portraits.
+    // Portraits, with a bold frame — gold + pulsing when that fighter's
+    // super meter is MAX.
     this.portraitG[0].clear();
     drawPortrait(this.portraitG[0], f1.def, 48);
     this.portraitG[0].setPosition(10, 10);
     this.portraitG[1].clear();
     drawPortrait(this.portraitG[1], f2.def, 48);
     this.portraitG[1].setPosition(902, 10);
+    const portraitFrame = (x, full) => {
+      if (full) {
+        const pulse = 0.6 + 0.4 * Math.sin(time * 0.02);
+        g.lineStyle(3, 0xffd94a, 0.6 + 0.4 * pulse);
+        g.strokeRoundedRect(x - 2, 8, 52, 52, 8);
+        g.lineStyle(1, 0xffffff, 0.4 * pulse);
+        g.strokeRoundedRect(x - 4, 6, 56, 56, 9);
+      } else {
+        g.lineStyle(2, 0x1c1430, 1);
+        g.strokeRoundedRect(x - 1, 9, 50, 50, 7);
+      }
+    };
+    const matchOverEarly = this.match.phase === 'matchEnd';
+    portraitFrame(10, !matchOverEarly && f1.meter >= METER_MAX);
+    portraitFrame(902, !matchOverEarly && f2.meter >= METER_MAX);
     // Health bars (P1 left, P2 mirrored).
     const bar = (x, y, w, frac, flip) => {
       g.fillStyle(0x1c1430, 1);
@@ -290,7 +491,7 @@ export class FightScene extends Phaser.Scene {
       g.fillStyle(0x3a0a0a, 1);
       g.fillRect(x + 2, y + 2, w - 4, 16);
       const fw = (w - 4) * Math.max(0, frac);
-      const col = frac < 0.3 ? 0xe53a2a : 0xf2c94c;
+      const col = frac < 0.3 ? 0xe53a2a : 0xff7a1a; // bold orange, red when low
       g.fillStyle(col, 1);
       if (flip) g.fillRect(x + 2 + (w - 4 - fw), y + 2, fw, 16);
       else g.fillRect(x + 2, y + 2, fw, 16);
@@ -299,34 +500,58 @@ export class FightScene extends Phaser.Scene {
     };
     bar(66, 14, 360, f1.hp / f1.maxHp, false);
     bar(534, 14, 360, f2.hp / f2.maxHp, true);
-    // Round-win pips under each bar.
+    // Round-win pips under each bar — larger, with a dark outline so a won
+    // round reads at a glance.
     for (let k = 0; k < 2; k += 1) {
       g.fillStyle(k < this.match.wins[0] ? 0xffd94a : 0x555a6a, 1);
-      g.fillCircle(76 + k * 18, 46, 6);
+      g.fillCircle(76 + k * 20, 46, 7);
+      g.lineStyle(2, 0x1c1430, 1);
+      g.strokeCircle(76 + k * 20, 46, 7);
       g.fillStyle(k < this.match.wins[1] ? 0xffd94a : 0x555a6a, 1);
-      g.fillCircle(884 - k * 18, 46, 6);
+      g.fillCircle(884 - k * 20, 46, 7);
+      g.lineStyle(2, 0x1c1430, 1);
+      g.strokeCircle(884 - k * 20, 46, 7);
     }
     // Timer — blank once the match is over (a KO still must not show a
     // live countdown, and neither must a stale MAX meter or the help line).
     const secs = Math.max(0, Math.ceil(this.match.timer / 60));
     this.timerText.setText(this.match.phase === 'matchEnd' ? '' : String(secs));
     this.timerText.setColor(secs <= 10 && this.match.phase === 'fight' ? '#ff5a4a' : '#ffffff');
-    // Super meters — hidden once the match is over.
+    // Timer throbs while <= 10 seconds.
+    this.timerText.setScale(secs <= 10 && this.match.phase === 'fight' ? 1 + 0.12 * Math.sin(time * 0.02) : 1);
+    // Super meters (POW gauge) — hidden once the match is over.
+    // Segmented: 5 hard segments, orange fill charging to gold at MAX.
     const meter = (x, frac, flip, full) => {
+      const SEG = 5, GAP = 3, SW = (300 - GAP * (SEG - 1)) / SEG;
       g.fillStyle(0x1c1430, 1);
       g.fillRect(x, 500, 300, 12);
-      g.fillStyle(full ? 0xffd94a : 0x2b5aa6, 1);
-      const fw = 300 * Math.max(0, frac);
-      if (flip) g.fillRect(x + (300 - fw), 500, fw, 12);
-      else g.fillRect(x, 500, fw, 12);
+      const total = 300 * Math.max(0, frac);
+      for (let s = 0; s < SEG; s += 1) {
+        const idx = flip ? SEG - 1 - s : s; // P2 fills from the right
+        const sx = x + idx * (SW + GAP);
+        const segFill = Math.max(0, Math.min(SW, total - s * (SW + GAP)));
+        if (segFill <= 0) continue;
+        g.fillStyle(full ? 0xffd94a : 0xff8c1a, 1);
+        if (flip) g.fillRect(sx + (SW - segFill), 500, segFill, 12);
+        else g.fillRect(sx, 500, segFill, 12);
+      }
+      // Lively fill: a bright leading edge + top sheen while charging.
+      if (!full && total > 4) {
+        g.fillStyle(0xffffff, 0.5);
+        if (flip) g.fillRect(x + (300 - total), 500, 3, 12);
+        else g.fillRect(x + total - 3, 500, 3, 12);
+        g.fillStyle(0xffffff, 0.25);
+        g.fillRect(flip ? x + (300 - total) : x, 500, total, 3);
+      }
+      if (full) drawMeterGlow(g, x, 500, 300, 12, time);
     };
     const matchOver = this.match.phase === 'matchEnd';
     if (!matchOver) {
       meter(66, f1.meter / METER_MAX, false, f1.meter >= METER_MAX);
       meter(594, f2.meter / METER_MAX, true, f2.meter >= METER_MAX);
     }
-    this.maxText[0].setText(!matchOver && f1.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'MAX — SUPER READY' : '') : '');
-    this.maxText[1].setText(!matchOver && f2.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'MAX — SUPER READY' : '') : '');
+    this.maxText[0].setText(!matchOver && f1.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'POW MAX' : '') : '');
+    this.maxText[1].setText(!matchOver && f2.meter >= METER_MAX ? (Math.sin(time * 0.02) > 0 ? 'POW MAX' : '') : '');
     if (matchOver && this.helpText) this.helpText.setVisible(false);
     // Round label under the timer.
     this.roundText.setText(matchOver ? '' : `ROUND ${this.match.round}`);
