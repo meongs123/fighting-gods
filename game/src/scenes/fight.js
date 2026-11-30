@@ -7,7 +7,7 @@ import { ARENA, ROUND_SECONDS, METER_MAX } from '../fighters.js';
 import { createMatch, stepMatch, rematch, cpuInput } from '../rules/fight.js';
 import { drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
 import { drawStageRich, drawCrowdRich, pickRandomMap, isValidMapId } from '../stage.js';
-import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, drawGuardArc, drawWeaponTrail, superFlash } from '../effects.js';
+import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, drawGuardArc, drawWeaponTrail, superFlash, spawnComicPop, comboPopText, spawnKoLabel } from '../effects.js';
 import { createInputTracker, P1_KEYS, P2_KEYS } from '../input.js';
 import { stageShot } from '../shots.js';
 
@@ -35,6 +35,8 @@ export class FightScene extends Phaser.Scene {
     this.frozen = false;
     this.sparks = [];
     this.koBursts = [];
+    this.comboPops = [null, null]; // live comic pop-up Text per attacker, or null
+    this.koLabel = null; // live small KO! Text above the fallen fighter, or null
     this.energyCols = []; // super energy columns { x, t, life }
     this.groundWaves = []; // blue-white ground shockwaves { x, t, life }
     this.impactRings = []; // knockdown rings { x, y, t, life }
@@ -178,6 +180,14 @@ export class FightScene extends Phaser.Scene {
           const loser = this.match.fighters[1 - this.match.matchWinner];
           this.koBursts.push({ x: loser.x, y: loser.y - 60, t: 16, life: 40 });
           this.impactRings.push({ x: loser.x, y: ARENA.groundY, t: 12, life: 26 });
+          // Small KO! above the fallen fighter, staged here like the burst:
+          // stepMatch filters 'ko' out of match.events, so drainEvents
+          // never sees it on this frozen frame — live play spawns it from
+          // the event instead (same helper, same look).
+          const koLabel = spawnKoLabel(this, Math.max(50, Math.min(910, loser.x)), loser.y - loser.def.height - 14, {
+            onDone: () => { if (this.koLabel === koLabel) this.koLabel = null; },
+          });
+          this.koLabel = koLabel;
           this.crowdWaveT = this.time.now - 350; // cheer wave mid-spread
         }
         this.helpText.setVisible(false);
@@ -247,6 +257,23 @@ export class FightScene extends Phaser.Scene {
           this.crowdWaveT = this.time.now;
         }
         this.hitStop = this.hitStopFor(e, 'hit');
+        // Comic combo pop-up: the engine's own combo counter lives on the
+        // defender (def.combo += 1 per landed hit in rules/fight.js) — read
+        // it, never a second counter. 2+ hits = a pop over the defender;
+        // each new hit refreshes the same slot (old pop killed + destroyed,
+        // count re-read from the engine). Draw-only.
+        const slot = typeof e.by === 'number' ? e.by : 0;
+        const victim = this.match.fighters[1 - slot];
+        if (victim && victim.combo >= 2) {
+          const old = this.comboPops[slot];
+          if (old) { this.tweens.killTweensOf(old); old.destroy(); this.comboPops[slot] = null; }
+          const px = Math.max(80, Math.min(880, e.x));
+          const py = Math.max(90, Math.min(470, e.y - 30));
+          const pop = spawnComicPop(this, px, py, comboPopText(victim.combo), {
+            onDone: () => { if (this.comboPops[slot] === pop) this.comboPops[slot] = null; },
+          });
+          this.comboPops[slot] = pop;
+        }
       } else if (e.type === 'block') {
         this.sparks.push({ x: e.x, y: e.y, t: 0, life: 10, big: false, color: 0x7fd4ff, kind: 'block', seed: (e.x * 31 + e.y * 17) | 0 });
         this.hitStop = this.hitStopFor(e, 'block');
@@ -283,6 +310,14 @@ export class FightScene extends Phaser.Scene {
           this.slowMo = 45; // KO slow-mo: ~0.75s of 1-in-3 stepping
           const loser = this.match.fighters[1 - e.by];
           this.koBursts.push({ x: loser.x, y: loser.y - 60, t: 0, life: 40 });
+          // Small KO! above the fallen fighter (the big K.O.! splash above
+          // is untouched). One label at a time: a new KO replaces the old.
+          if (this.koLabel) { this.tweens.killTweensOf(this.koLabel); this.koLabel.destroy(); this.koLabel = null; }
+          const kx = Math.max(50, Math.min(910, loser.x));
+          const koLabel = spawnKoLabel(this, kx, loser.y - loser.def.height - 14, {
+            onDone: () => { if (this.koLabel === koLabel) this.koLabel = null; },
+          });
+          this.koLabel = koLabel;
           this.cameras.main.shake(300, 0.01);
           if (audio) audio.ko();
         }
