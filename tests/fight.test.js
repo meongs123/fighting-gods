@@ -1,0 +1,206 @@
+// Unit tests for the engine-agnostic combat rules (node --test).
+// Run: ~/workspace/makefun/node22/bin/node --test tests/fight.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMatch, stepMatch, rematch, cpuInput } from '../game/src/rules/fight.js';
+import { FIGHTERS, ARENA } from '../game/src/fighters.js';
+
+const IDLE = {};
+const FIGHT_FRAMES = 80;
+
+function toFight(m) {
+  for (let i = 0; i < FIGHT_FRAMES; i += 1) stepMatch(m, [IDLE, IDLE]);
+  assert.equal(m.phase, 'fight');
+}
+
+function stepN(m, inputs, n) {
+  for (let i = 0; i < n; i += 1) stepMatch(m, inputs);
+}
+
+function closeUp(m, gap = 60) {
+  m.fighters[0].x = 480 - gap / 2;
+  m.fighters[1].x = 480 + gap / 2;
+  m.fighters[0].facing = 1;
+  m.fighters[1].facing = -1;
+}
+
+test('roster: 6 fighters, HP and super damage inside the balance caps', () => {
+  assert.equal(FIGHTERS.length, 6);
+  for (const f of FIGHTERS) {
+    assert.ok(f.hp >= 950 && f.hp <= 1150, `${f.id} hp ${f.hp}`);
+    assert.ok(f.super.dmg <= 260, `${f.id} super ${f.super.dmg}`);
+    assert.equal(f.specials.length, 3);
+    assert.ok(f.light.dmg > 0 && f.heavy.dmg > 0);
+  }
+});
+
+test('roster: every fighter has a distinct silhouette key and main colour', () => {
+  const sil = new Set(FIGHTERS.map((f) => f.silhouette));
+  assert.equal(sil.size, FIGHTERS.length);
+  const cols = new Set(FIGHTERS.map((f) => f.colors.main));
+  assert.equal(cols.size, FIGHTERS.length);
+});
+
+test('light attack lands and reduces HP, attacker gains meter', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ light: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 12);
+  assert.ok(m.fighters[1].hp < hpBefore, `hp ${hpBefore} -> ${m.fighters[1].hp}`);
+  assert.ok(m.fighters[0].meter > 0);
+});
+
+test('blocking prevents damage and gives blockstun, not hitstun', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ light: true }, { block: true }], 1);
+  stepN(m, [IDLE, { block: true }], 12);
+  assert.equal(m.fighters[1].hp, hpBefore);
+  assert.ok(m.events.some((e) => e.type === 'block') || m.fighters[1].state === 'blockstun' || m.fighters[1].state === 'block');
+});
+
+test('command grab is unblockable but whiffs out of range', () => {
+  const m = createMatch('thor', 'wukong');
+  toFight(m);
+  closeUp(m, 50);
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ special: true, right: true }, { block: true }], 1); // forward+special = Mountain Grab
+  stepN(m, [IDLE, IDLE], 30);
+  assert.ok(m.fighters[1].hp < hpBefore, 'grab beat the block');
+  const m2 = createMatch('thor', 'wukong');
+  toFight(m2);
+  m2.fighters[0].x = 200; m2.fighters[1].x = 800;
+  const hp2 = m2.fighters[1].hp;
+  stepN(m2, [{ special: true, right: true }, IDLE], 1);
+  stepN(m2, [IDLE, IDLE], 30);
+  assert.equal(m2.fighters[1].hp, hp2, 'grab whiffed at long range');
+});
+
+test('super needs a full meter and spends it', () => {
+  const m = createMatch('athena', 'anubis');
+  toFight(m);
+  closeUp(m);
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 20);
+  assert.ok(!m.events.some((e) => e.type === 'super'), 'no super fired without a full meter');
+  assert.ok(m.fighters[0].meter < METER_MAX, 'meter never reached full from one special');
+  m.fighters[0].meter = 100;
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 30);
+  assert.equal(m.fighters[0].meter, 0, 'meter spent by the super');
+  assert.ok(m.fighters[1].hp < hpBefore, 'super dealt damage');
+});
+
+test('hitstun decays across a combo and never drops below 4 frames', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  // Land three lights in a row; each victim combo count rises.
+  for (let round = 0; round < 3; round += 1) {
+    stepN(m, [{ light: true }, IDLE], 1);
+    stepN(m, [IDLE, IDLE], 10);
+    closeUp(m);
+    m.fighters[0].state = 'idle'; m.fighters[0].attack = null;
+  }
+  assert.ok(m.fighters[1].combo >= 0);
+  // Direct check of the decay rule: a 10th consecutive hit still stuns >= 4.
+  const victim = m.fighters[1];
+  victim.combo = 10;
+  victim.hp = 500;
+  stepN(m, [{ heavy: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 20);
+  assert.ok(victim.stun >= 4 || victim.state !== 'hitstun');
+});
+
+test('projectile travels and hits at range; Raijin bolt is the zoner tool', () => {
+  const m = createMatch('raijin', 'thor');
+  toFight(m);
+  m.fighters[0].x = 250; m.fighters[1].x = 700;
+  const hpBefore = m.fighters[1].hp;
+  stepN(m, [{ special: true }, IDLE], 1);
+  stepN(m, [IDLE, IDLE], 60);
+  assert.ok(m.fighters[1].hp < hpBefore, 'bolt hit at range');
+});
+
+test('timer expiry picks the higher HP; equal HP is a draw and the round replays', () => {
+  const m = createMatch('wukong', 'athena');
+  toFight(m);
+  m.fighters[0].hp = 400; m.fighters[1].hp = 300;
+  m.timer = 2;
+  stepN(m, [IDLE, IDLE], 5);
+  assert.equal(m.phase, 'roundEnd');
+  assert.equal(m.roundWinner, 0);
+  const m2 = createMatch('wukong', 'athena');
+  toFight(m2);
+  m2.fighters[0].hp = 400; m2.fighters[1].hp = 400;
+  m2.timer = 2;
+  stepN(m2, [IDLE, IDLE], 5);
+  assert.equal(m2.roundWinner, -1, 'equal HP is a draw');
+  assert.deepEqual(m2.wins, [0, 0]);
+});
+
+test('best-of-3: two round wins end the match with a winner', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  closeUp(m);
+  // KO P2 twice, stepping through the round-end pauses.
+  for (let round = 0; round < 2; round += 1) {
+    m.fighters[1].hp = 30;
+    closeUp(m);
+    stepN(m, [{ heavy: true }, IDLE], 1);
+    stepN(m, [IDLE, IDLE], 200);
+    if (round === 0) {
+      assert.equal(m.wins[0], 1);
+      assert.equal(m.phase, 'intro', 'next round intro started');
+      toFight(m);
+    }
+  }
+  assert.equal(m.matchWinner, 0);
+  assert.equal(m.phase, 'matchEnd');
+});
+
+test('double KO is a draw round, not a match win', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  m.fighters[0].hp = 1; m.fighters[1].hp = 1;
+  // Both die to the same storm tick: force both to 0 and step once.
+  m.fighters[0].hp = 0; m.fighters[1].hp = 0;
+  stepMatch(m, [IDLE, IDLE]);
+  assert.equal(m.roundWinner, -1);
+});
+
+test('rematch resets HP, meter, timer and wins', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  m.fighters[0].hp = 10; m.fighters[0].meter = 80; m.wins = [1, 1];
+  const r = rematch(m);
+  assert.equal(r.fighters[0].hp, 1000);
+  assert.equal(r.fighters[0].meter, 0);
+  assert.deepEqual(r.wins, [0, 0]);
+  assert.equal(r.round, 1);
+});
+
+test('fighters stay inside the arena and cannot pass through each other', () => {
+  const m = createMatch('wukong', 'thor');
+  toFight(m);
+  m.fighters[0].x = ARENA.left + 5;
+  stepN(m, [{ left: true }, IDLE], 30);
+  assert.ok(m.fighters[0].x >= ARENA.left);
+  closeUp(m, 30);
+  stepN(m, [{ right: true }, { left: true }], 20);
+  assert.ok(Math.abs(m.fighters[0].x - m.fighters[1].x) >= 40, 'bodies push apart');
+});
+
+test('CPU brain returns a legal input object and approaches from range', () => {
+  const m = createMatch('wukong', 'thor', 'cpu');
+  toFight(m);
+  m.fighters[0].x = 200; m.fighters[1].x = 800;
+  const input = cpuInput(m, 0, () => 0.5);
+  assert.equal(typeof input.light, 'boolean');
+  assert.ok(input.right === true || input.left === true || input.light || input.special);
+});

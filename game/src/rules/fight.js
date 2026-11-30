@@ -1,0 +1,457 @@
+// FIGHTING GODS — combat rules. Plain module, no Phaser import, no DOM.
+// Testable with `node --test`. The Phaser scene only reads this state,
+// draws it, and feeds one input object per fighter per frame.
+// Input shape per fighter: { left, right, jump, block, light, heavy, special }
+//   light/heavy/special are edge-triggered (true only on the press frame).
+//   left/right are relative to the arena; the scene converts them to
+//   toward/away from the opponent before calling stepMatch.
+
+import { ARENA, ROUND_SECONDS, METER_MAX, fighterById } from '../fighters.js';
+
+export const GRAVITY = 0.9;
+export const WALK_PUSH = 2.2;
+
+function makeFighter(def, x, facing) {
+  return {
+    def, x, y: ARENA.groundY, vx: 0, vy: 0, facing,
+    hp: def.hp, maxHp: def.hp, meter: 0,
+    state: 'idle', stateT: 0, attack: null, attackT: 0, attackHits: 0,
+    hasHit: false, blocking: false, onGround: true,
+    stun: 0, combo: 0, juggled: false, invuln: 0, armor: 0,
+    countering: false, slow: 0, down: false, downT: 0,
+    superFx: null, flash: 0, walkPhase: 0,
+  };
+}
+
+export function createMatch(p1Id, p2Id, mode = '2p') {
+  const match = {
+    mode, round: 1, wins: [0, 0], timer: ROUND_SECONDS * 60,
+    phase: 'intro', phaseT: 0, roundWinner: -1, matchWinner: -1,
+    fighters: [
+      makeFighter(fighterById(p1Id), ARENA.left + 130, 1),
+      makeFighter(fighterById(p2Id), ARENA.right - 130, -1),
+    ],
+    projectiles: [], traps: [], strikes: [],
+    events: [], hitStop: 0, shake: 0, time: 0,
+  };
+  match.events.push({ type: 'announce', text: 'ROUND 1' });
+  return match;
+}
+
+function other(match, i) { return match.fighters[1 - i]; }
+
+function startAttack(f, move, kind) {
+  f.attack = move; f.attackT = 0; f.attackHits = 0; f.hasHit = false;
+  f.state = 'attack'; f.stateT = 0; f.vx = 0;
+  if (kind === 'counter') { f.countering = true; }
+  if (kind === 'armor') { f.armor = 1; }
+  return true;
+}
+
+function tryAttack(match, i, move, kind) {
+  const f = match.fighters[i];
+  if (f.state === 'attack' || f.state === 'hitstun' || f.state === 'blockstun' || f.state === 'down' || f.state === 'ko') return false;
+  if (!f.onGround && kind !== 'dive' && kind !== 'vault' && kind !== 'somersault') return false;
+  // Super: only at full meter; the meter is spent on the press.
+  if (kind === 'super' || kind === 'superStorm' || kind === 'superSlam' || kind === 'superTeleport') {
+    if (f.meter < METER_MAX) return false;
+    f.meter = 0;
+    f.superFx = kind;
+    match.shake = 14;
+    match.events.push({ type: 'super', by: i, name: move.name });
+  }
+  if (kind === 'dash') { f.invuln = Math.max(f.invuln, move.invuln || 6); f.vx = f.facing * 11; }
+  if (kind === 'teleport' || kind === 'superTeleport') {
+    const o = other(match, i);
+    f.x = o.x - o.facing * 70; // appear behind the opponent
+    f.facing = -o.facing;
+    match.events.push({ type: 'teleport', by: i });
+  }
+  if (kind === 'vault' || kind === 'somersault') { f.vy = -11; f.vx = f.facing * 5; f.onGround = false; }
+  if (kind === 'dive') { f.vy = -13; f.vx = f.facing * 6; f.onGround = false; }
+  if (kind === 'projectile') {
+    // One live projectile per owner for the fast zoners; Thor's hammer returns.
+    if (match.projectiles.some((p) => p.owner === i)) return false;
+  }
+  return startAttack(f, move, kind);
+}
+
+function fireSpecial(match, i, move) {
+  const f = match.fighters[i];
+  const kind = move.kind;
+  if (kind === 'projectile') {
+    match.projectiles.push({
+      owner: i, x: f.x + f.facing * (f.def.width / 2 + 12), y: f.y - f.def.height * 0.62,
+      vx: f.facing * (move.speed || 8), dmg: move.dmg, range: 26, returns: !!move.returns,
+      returnDmg: move.returnDmg || 0, returning: false, hit: false, kind: f.def.id === 'thor' ? 'hammer' : 'bolt',
+    });
+    match.events.push({ type: 'projectile', by: i });
+  } else if (kind === 'storm' || kind === 'superStorm') {
+    const o = other(match, i);
+    const count = kind === 'superStorm' ? 3 : 1;
+    for (let k = 0; k < count; k += 1) {
+      match.strikes.push({ x: o.x + (k - 1) * 90, delay: (move.telegraph || 12) + k * 14, dmg: kind === 'superStorm' ? 80 : move.dmg, owner: i, telegraph: true });
+    }
+    match.events.push({ type: 'storm', by: i });
+  } else if (kind === 'shockwave') {
+    match.projectiles.push({
+      owner: i, x: f.x + f.facing * 40, y: f.y - 14, vx: f.facing * 6, dmg: move.dmg,
+      range: 30, ground: true, returns: false, hit: false, kind: 'wave', knockdown: !!move.knockdown,
+    });
+  } else if (kind === 'trap') {
+    match.traps = match.traps.filter((t) => t.owner !== i);
+    match.traps.push({ owner: i, x: f.x + f.facing * 90, dmg: move.dmg, slow: move.slow || 0, armed: true });
+  }
+}
+
+function applyHit(match, atk, def, move, opts = {}) {
+  const events = match.events;
+  const unblockable = move.kind === 'grab' || opts.unblockable;
+  // Counter stance: the defender answers instead of taking the hit.
+  if (def.countering && !unblockable) {
+    def.countering = false; def.state = 'idle'; def.stateT = 0;
+    const o = match.fighters[match.fighters.indexOf(def)];
+    void o;
+    const counter = def.def.specials.find((s) => s.kind === 'counter');
+    const dmg = counter ? counter.dmg : 100;
+    atk.hp = Math.max(1, atk.hp - dmg);
+    atk.state = 'hitstun'; atk.stateT = 0; atk.stun = 16; atk.combo = 0;
+    atk.vx = def.facing * 6; atk.vy = -4; atk.onGround = false;
+    def.meter = Math.min(METER_MAX, def.meter + 10);
+    events.push({ type: 'counter', by: match.fighters.indexOf(def), x: def.x, y: def.y - def.def.height * 0.6 });
+    match.hitStop = 6; match.shake = 8;
+    return 'counter';
+  }
+  const blocking = def.blocking && def.onGround && !unblockable && def.state !== 'attack';
+  if (blocking) {
+    def.state = 'blockstun'; def.stateT = 0;
+    def.stun = Math.max(4, move.blockstun);
+    def.vx = def.facing * -2.5;
+    def.meter = Math.min(METER_MAX, def.meter + 2);
+    atk.meter = Math.min(METER_MAX, atk.meter + 2);
+    events.push({ type: 'block', by: match.fighters.indexOf(def), x: def.x - def.facing * 20, y: def.y - def.def.height * 0.6 });
+    return 'block';
+  }
+  // Armor absorbs one hit without flinching.
+  if (def.armor > 0 && !unblockable) {
+    def.armor -= 1;
+    events.push({ type: 'armor', by: match.fighters.indexOf(def), x: def.x, y: def.y - def.def.height * 0.6 });
+    return 'armor';
+  }
+  if (def.invuln > 0) return 'miss';
+  const decay = Math.max(0, def.combo * 2);
+  const stun = Math.max(4, (move.hitstun || 14) - decay);
+  def.hp = Math.max(0, def.hp - move.dmg);
+  def.combo += 1;
+  def.state = move.knockdown ? 'down' : 'hitstun';
+  def.stateT = 0; def.stun = stun;
+  def.vx = atk.facing * (move.knockdown ? 6 : 4);
+  if (move.knockdown || !def.onGround) { def.vy = -5; def.onGround = false; }
+  if (move.knockdown) { def.downT = 45; def.juggled = false; }
+  atk.meter = Math.min(METER_MAX, atk.meter + 6);
+  def.meter = Math.min(METER_MAX, def.meter + 4);
+  match.hitStop = move.dmg >= 100 ? 6 : 3;
+  match.shake = Math.max(match.shake, move.dmg >= 100 ? 8 : 4);
+  events.push({ type: 'hit', by: match.fighters.indexOf(atk), x: def.x, y: def.y - def.def.height * 0.62, dmg: move.dmg, big: move.dmg >= 70 });
+  if (def.hp <= 0) {
+    def.state = 'ko'; def.stateT = 0; def.hp = 0;
+    events.push({ type: 'ko', by: match.fighters.indexOf(atk) });
+  }
+  return 'hit';
+}
+
+function attackHitbox(f) {
+  const m = f.attack;
+  const front = f.x + f.facing * (f.def.width / 2);
+  const x1 = f.facing > 0 ? front : front - m.range;
+  return { x1, x2: x1 + m.range, y1: f.y - f.def.height, y2: f.y };
+}
+
+function hurtbox(f) {
+  return { x1: f.x - f.def.width / 2, x2: f.x + f.def.width / 2, y1: f.y - f.def.height, y2: f.y };
+}
+
+function boxesOverlap(a, b) {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+}
+
+function resolveAttackHit(match, i) {
+  const f = match.fighters[i];
+  const o = other(match, i);
+  const m = f.attack;
+  if (!m || f.attackHits >= (m.hits || 1)) return;
+  if (o.state === 'ko' || o.state === 'down') {
+    // Juggle: one extra hit on a launched opponent, then no more.
+    if (o.state === 'down' && !o.juggled && !o.onGround) { o.juggled = true; }
+    else if (o.state === 'down' || o.state === 'ko') return;
+  }
+  if (m.kind === 'grab') {
+    const dist = Math.abs(o.x - f.x);
+    const airborne = !o.onGround;
+    if (dist <= m.range + 20 && (m.antiAir ? airborne || dist <= m.range : !airborne)) {
+      f.attackHits += 1;
+      o.x = f.x + f.facing * 46;
+      applyHit(match, f, o, m);
+      match.events.push({ type: 'grab', by: i });
+    }
+    return;
+  }
+  if (m.kind === 'feint') {
+    // Appear behind the opponent, then strike from there.
+    if (f.attackT === m.startup) {
+      f.x = o.x - o.facing * 56; f.facing = -o.facing;
+      match.events.push({ type: 'teleport', by: i });
+    }
+  }
+  if (m.kind === 'superSlam' || m.kind === 'super' || m.kind === 'superTeleport') {
+    // Supers hit anywhere in range (superSlam: the whole arena).
+    const dist = Math.abs(o.x - f.x);
+    const reach = m.kind === 'superSlam' ? 9999 : m.range;
+    if (dist <= reach + o.def.width / 2) {
+      f.attackHits += 1;
+      applyHit(match, f, o, m, { unblockable: m.kind === 'superTeleport' });
+    }
+    return;
+  }
+  if (['dash', 'teleport', 'armor', 'counter', 'trap', 'storm', 'superStorm', 'projectile', 'shockwave'].includes(m.kind)) return;
+  const hb = attackHitbox(f);
+  if (boxesOverlap(hb, hurtbox(o))) {
+    f.attackHits += 1;
+    applyHit(match, f, o, m);
+  }
+}
+
+function stepFighter(match, i, input) {
+  const f = match.fighters[i];
+  const o = other(match, i);
+  if (f.invuln > 0) f.invuln -= 1;
+  if (f.flash > 0) f.flash -= 1;
+  if (f.slow > 0) f.slow -= 1;
+  if (f.state === 'ko') { f.stateT += 1; return; }
+  if (f.state === 'down') {
+    f.stateT += 1;
+    if (f.stateT >= (f.downT || 45) && f.onGround) { f.state = 'idle'; f.stateT = 0; f.combo = 0; }
+    return;
+  }
+  if (f.state === 'hitstun' || f.state === 'blockstun') {
+    f.stateT += 1;
+    if (f.stateT >= f.stun) { f.state = 'idle'; f.stateT = 0; f.combo = 0; }
+    return;
+  }
+  if (f.state === 'attack') {
+    const m = f.attack;
+    f.attackT += 1; f.stateT += 1;
+    if (f.attackT === m.startup) fireSpecial(match, i, m);
+    if (f.attackT >= m.startup && f.attackT < m.startup + m.active) resolveAttackHit(match, i);
+    if (f.attackT >= m.startup + m.active + m.recovery) {
+      f.attack = null; f.state = 'idle'; f.stateT = 0; f.countering = false;
+    }
+    return;
+  }
+  // Idle / walk / jump: read fresh input.
+  f.blocking = !!input.block && f.onGround;
+  f.state = f.blocking ? 'block' : (f.onGround ? 'idle' : 'jump');
+  f.stateT += 1;
+  const spd = f.def.speed * (f.slow > 0 ? 0.45 : 1);
+  let dir = 0;
+  if (input.left) dir -= 1;
+  if (input.right) dir += 1;
+  // Facing is relative to the opponent: pressing toward walks forward.
+  const toward = o.x > f.x ? 1 : -1;
+  if (dir !== 0 && !f.blocking) {
+    f.vx = dir * spd;
+    f.walkPhase += 0.25;
+    if (f.onGround) f.state = 'walk';
+  } else {
+    f.vx = 0;
+  }
+  if (input.jump && f.onGround && !f.blocking) {
+    f.vy = f.def.jump; f.onGround = false; f.state = 'jump';
+    match.events.push({ type: 'jump', by: i });
+  }
+  if (input.light) tryAttack(match, i, f.def.light, 'strike');
+  else if (input.heavy) tryAttack(match, i, f.def.heavy, 'strike');
+  else if (input.special) {
+    const s = f.def.specials;
+    if (f.meter >= METER_MAX) tryAttack(match, i, f.def.super, f.def.super.kind);
+    else if (input.down) tryAttack(match, i, s[2], s[2].kind);
+    else if (dir === toward) tryAttack(match, i, s[1], s[1].kind);
+    else tryAttack(match, i, s[0], s[0].kind);
+  }
+}
+
+function stepProjectiles(match) {
+  for (const p of match.projectiles) {
+    p.x += p.vx;
+    if (p.returning) {
+      const o = match.fighters[p.owner];
+      const dx = o.x - p.x;
+      p.vx = Math.sign(dx || 1) * 10;
+      if (Math.abs(dx) < 30) { p.dead = true; continue; }
+    }
+    const t = match.fighters[1 - p.owner];
+    const hb = { x1: p.x - p.range, x2: p.x + p.range, y1: p.y - 26, y2: p.y + 26 };
+    if (!p.hit && t.state !== 'ko' && boxesOverlap(hb, hurtbox(t))) {
+      p.hit = true;
+      if (p.returns && !p.returning) {
+        p.returning = true; p.dmg = p.returnDmg;
+        applyHit(match, match.fighters[p.owner], t, { dmg: p.dmg, hitstun: 18, blockstun: 12, kind: 'projectile', knockdown: !!p.knockdown });
+        p.hit = false; // the returning hammer can hit again on the way back
+        continue;
+      }
+      p.dead = true;
+      applyHit(match, match.fighters[p.owner], t, { dmg: p.dmg, hitstun: 18, blockstun: 12, kind: 'projectile', knockdown: !!p.knockdown });
+    }
+    if (p.x < 20 || p.x > ARENA.width - 20) {
+      if (p.returns && !p.returning) { p.returning = true; p.dmg = p.returnDmg; }
+      else p.dead = true;
+    }
+  }
+  match.projectiles = match.projectiles.filter((p) => !p.dead);
+}
+
+function stepStrikes(match) {
+  for (const s of match.strikes) {
+    s.delay -= 1;
+    if (s.delay === 12) match.events.push({ type: 'telegraph', x: s.x });
+    if (s.delay <= 0 && !s.fired) {
+      s.fired = true;
+      const t = match.fighters[1 - s.owner];
+      const atk = match.fighters[s.owner];
+      if (t.state !== 'ko' && Math.abs(t.x - s.x) < 46 && t.onGround) {
+        applyHit(match, atk, t, { dmg: s.dmg, hitstun: 18, blockstun: 12, kind: 'storm' });
+      }
+      match.events.push({ type: 'lightning', x: s.x });
+    }
+  }
+  match.strikes = match.strikes.filter((s) => !s.fired || s.delay > -6);
+}
+
+function stepTraps(match) {
+  for (const t of match.traps) {
+    const victim = match.fighters[1 - t.owner];
+    if (t.armed && victim.onGround && Math.abs(victim.x - t.x) < 34 && victim.state !== 'ko') {
+      t.armed = false;
+      victim.slow = t.slow;
+      applyHit(match, match.fighters[t.owner], victim, { dmg: t.dmg, hitstun: 18, blockstun: 12, kind: 'trap' });
+      match.events.push({ type: 'trap', x: t.x });
+    }
+  }
+  match.traps = match.traps.filter((t) => t.armed);
+}
+
+function endRound(match, winner, reason) {
+  match.phase = 'roundEnd'; match.phaseT = 0;
+  match.roundWinner = winner;
+  match.events.push({ type: 'roundEnd', winner, reason });
+  if (winner >= 0) {
+    match.wins[winner] += 1;
+    if (match.wins[winner] >= 2) {
+      match.matchWinner = winner;
+      match.events.push({ type: 'matchEnd', winner });
+    }
+  }
+}
+
+function startRound(match) {
+  match.round += 1;
+  match.timer = ROUND_SECONDS * 60;
+  match.projectiles = []; match.traps = []; match.strikes = [];
+  match.fighters[0] = makeFighter(match.fighters[0].def, ARENA.left + 130, 1);
+  match.fighters[1] = makeFighter(match.fighters[1].def, ARENA.right - 130, -1);
+  match.phase = 'intro'; match.phaseT = 0;
+  match.events.push({ type: 'announce', text: `ROUND ${match.round}` });
+}
+
+export function stepMatch(match, inputs) {
+  match.time += 1;
+  match.events = match.events.filter((e) => e.type === 'announce' && match.phaseT < 2);
+  if (match.hitStop > 0) { match.hitStop -= 1; return match; }
+  if (match.shake > 0) match.shake -= 1;
+
+  if (match.phase === 'intro') {
+    match.phaseT += 1;
+    if (match.phaseT === 50) match.events.push({ type: 'announce', text: 'FIGHT!' });
+    if (match.phaseT >= 70) { match.phase = 'fight'; match.phaseT = 0; }
+    return match;
+  }
+  if (match.phase === 'roundEnd') {
+    match.phaseT += 1;
+    for (const f of match.fighters) if (f.state === 'ko') f.stateT += 1;
+    if (match.phaseT >= 150) {
+      if (match.matchWinner >= 0) { match.phase = 'matchEnd'; match.phaseT = 0; }
+      else startRound(match);
+    }
+    return match;
+  }
+  if (match.phase === 'matchEnd') { match.phaseT += 1; return match; }
+
+  // phase === 'fight'
+  match.timer -= 1;
+  // Facing always tracks the opponent while not attacking.
+  for (let i = 0; i < 2; i += 1) {
+    const f = match.fighters[i];
+    const o = other(match, i);
+    if (f.state !== 'attack' && f.state !== 'ko') f.facing = o.x >= f.x ? 1 : -1;
+  }
+  for (let i = 0; i < 2; i += 1) stepFighter(match, i, inputs[i] || {});
+  // Physics: gravity, ground, arena bounds, body push-apart.
+  for (const f of match.fighters) {
+    if (!f.onGround) {
+      f.vy += GRAVITY;
+      if (f.state !== 'attack') f.y += f.vy;
+      else f.y += f.vy * 0.6;
+      if (f.y >= ARENA.groundY) { f.y = ARENA.groundY; f.vy = 0; f.onGround = true; if (f.state === 'jump') f.state = 'idle'; }
+    }
+    f.x += f.vx;
+    if (f.state === 'attack' && f.attack && (f.attack.kind === 'vault' || f.attack.kind === 'dive')) f.x += f.vx * 0.5;
+    f.x = Math.max(ARENA.left, Math.min(ARENA.right, f.x));
+  }
+  const [a, b] = match.fighters;
+  const overlap = (a.def.width + b.def.width) / 2 - Math.abs(a.x - b.x);
+  if (overlap > 0 && a.onGround && b.onGround && a.state !== 'ko' && b.state !== 'ko') {
+    const push = overlap / 2;
+    const dir = a.x < b.x ? -1 : 1;
+    a.x = Math.max(ARENA.left, a.x + dir * push);
+    b.x = Math.min(ARENA.right, b.x - dir * push);
+  }
+  stepProjectiles(match);
+  stepStrikes(match);
+  stepTraps(match);
+
+  const [f1, f2] = match.fighters;
+  if (f1.hp <= 0 && f2.hp <= 0) endRound(match, -1, 'double-ko');
+  else if (f1.hp <= 0) endRound(match, 1, 'ko');
+  else if (f2.hp <= 0) endRound(match, 0, 'ko');
+  else if (match.timer <= 0) {
+    if (f1.hp === f2.hp) endRound(match, -1, 'draw');
+    else endRound(match, f1.hp > f2.hp ? 0 : 1, 'time');
+  }
+  return match;
+}
+
+export function rematch(match) {
+  const p1 = match.fighters[0].def.id;
+  const p2 = match.fighters[1].def.id;
+  return createMatch(p1, p2, match.mode);
+}
+
+// Simple CPU brain for practice mode: returns an input object each frame.
+// Approach when far, block sometimes when the opponent attacks, punish in range.
+export function cpuInput(match, me, rng = Math.random) {
+  const f = match.fighters[me];
+  const o = match.fighters[1 - me];
+  const dist = Math.abs(o.x - f.x);
+  const toward = o.x > f.x ? 'right' : 'left';
+  const away = toward === 'right' ? 'left' : 'right';
+  const input = { left: false, right: false, jump: false, block: false, light: false, heavy: false, special: false, down: false };
+  if (match.phase !== 'fight' || f.state === 'attack' || f.state === 'hitstun' || f.state === 'blockstun') return input;
+  if (o.state === 'attack' && dist < 140 && rng() < 0.4) { input.block = true; return input; }
+  if (f.meter >= METER_MAX && dist < 200 && rng() < 0.5) { input.special = true; return input; }
+  if (dist > 170) { input[toward] = true; if (rng() < 0.06) input.jump = true; return input; }
+  if (dist > 90 && rng() < 0.2) { input.special = true; return input; }
+  if (rng() < 0.55) input.light = true;
+  else if (rng() < 0.7) input.heavy = true;
+  else input[away] = true;
+  return input;
+}
