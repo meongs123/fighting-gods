@@ -7,7 +7,7 @@ import { ARENA, ROUND_SECONDS, METER_MAX } from '../fighters.js';
 import { createMatch, stepMatch, rematch, cpuInput } from '../rules/fight.js';
 import { drawFighter, drawPortrait, drawProjectileFx, drawStarFx } from '../art.js';
 import { drawStageRich, drawCrowdRich, pickRandomMap, isValidMapId } from '../stage.js';
-import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, superFlash } from '../effects.js';
+import { drawHitSpark, drawBlockSpark, drawKoBurst, drawMeterGlow, drawEnergyColumn, drawGroundWave, drawImpactRing, drawJumpTrail, drawGuardArc, superFlash } from '../effects.js';
 import { createInputTracker, P1_KEYS, P2_KEYS } from '../input.js';
 import { stageShot } from '../shots.js';
 
@@ -133,7 +133,10 @@ export class FightScene extends Phaser.Scene {
     this.rematchBtn.on('pointerdown', () => this.tryRematch());
 
     this.input.keyboard.on('keydown-ESC', () => {
-      if (this.match.phase === 'matchEnd') { this.scene.start('title'); return; }
+      // §7-A: Esc on the end screen goes through the same 500ms guard as
+      // R / T / click — a key still held from the last combo must not
+      // instantly dump the player to the title.
+      if (this.match.phase === 'matchEnd') { if (this.endGuardOk()) this.scene.start('title'); return; }
       this.paused = !this.paused;
       this.pauseText.setVisible(this.paused);
     });
@@ -160,7 +163,7 @@ export class FightScene extends Phaser.Scene {
         // The KO shot shows K.O.! large and centred — the loser is down on
         // the floor, the winner stands. WINNER belongs to the match-end
         // splash in live play (drainEvents), not to the KO still.
-        this.announceText.setText('K.O.!');
+        this.setAnnounce('K.O.!');
         if (this.match.phase === 'matchEnd' && this.match.matchWinner >= 0) {
           const w = this.match.fighters[this.match.matchWinner];
           this.subText.setText(`${w.def.name} — ${w.def.title}\nR rematch · T select · Esc title`);
@@ -189,6 +192,18 @@ export class FightScene extends Phaser.Scene {
     return !this.endAt || this.time.now - this.endAt >= 500;
   }
 
+  // Announce auto-fit (§1-A): super names run to 28 chars
+  // ("SEVENTY-TWO TRANSFORMATIONS!") and clip at 64px on both sides.
+  // Shrink the font until the line fits the 900px safe width, then restore
+  // 64px for the next short announce. Width scales linearly with font
+  // size, so one measurement is enough.
+  setAnnounce(text) {
+    this.announceText.setFontSize(64);
+    this.announceText.setText(text);
+    const w = this.announceText.width;
+    if (w > 900) this.announceText.setFontSize(Math.max(20, Math.floor(64 * 900 / w)));
+  }
+
   tryRematch() {
     if (this.match.phase === 'matchEnd' && this.endGuardOk()) {
       this.scene.restart({ p1Id: this.p1Id, p2Id: this.p2Id, mode: this.mode, mapId: this.mapId });
@@ -213,7 +228,7 @@ export class FightScene extends Phaser.Scene {
     const audio = this.game.audio;
     for (const e of this.match.events) {
       if (e.type === 'announce') {
-        this.announceText.setText(e.text);
+        this.setAnnounce(e.text);
         this.subText.setText('');
         if (audio) audio.announce();
         this.time.delayedCall(900, () => { if (this.announceText.text === e.text) this.announceText.setText(''); });
@@ -242,7 +257,7 @@ export class FightScene extends Phaser.Scene {
         const sx = this.match.fighters[e.by] ? this.match.fighters[e.by].x : 480;
         this.energyCols.push({ x: sx, t: 0, life: 36 });
         this.groundWaves.push({ x: sx, t: 0, life: 30 });
-        this.announceText.setText(e.name.toUpperCase() + '!');
+        this.setAnnounce(e.name.toUpperCase() + '!');
         this.time.delayedCall(900, () => { if (this.match.phase === 'fight') this.announceText.setText(''); });
         this.excitement = 1;
         this.hitStop = 7; // super hit-stop: 6-8 frames (mid value)
@@ -256,7 +271,7 @@ export class FightScene extends Phaser.Scene {
         this.sparks.push({ x: e.x, y: ARENA.groundY - 4, t: 0, life: 12, big: false, color: 0xff5a4a, kind: 'mark', seed: 0 });
       } else if (e.type === 'ko' || e.type === 'roundEnd') {
         if (e.type === 'ko') {
-          this.announceText.setText('K.O.!');
+          this.setAnnounce('K.O.!');
           this.excitement = 1;
           this.crowdWaveT = this.time.now;
           this.slowMo = 45; // KO slow-mo: ~0.75s of 1-in-3 stepping
@@ -267,7 +282,7 @@ export class FightScene extends Phaser.Scene {
         }
       } else if (e.type === 'matchEnd') {
         const w = this.match.fighters[e.winner];
-        this.announceText.setText('WINNER');
+        this.setAnnounce('WINNER');
         this.subText.setText(`${w.def.name} — ${w.def.title}\nR rematch · T select · Esc title`);
         // NOTE: the Rematch button + 500ms guard are NOT armed here: this
         // event fires during roundEnd, ~150 frames before phase actually
@@ -279,9 +294,9 @@ export class FightScene extends Phaser.Scene {
     // Round-end text for timeout / draw, which arrives as roundEnd without a KO.
     const last = this.match.events[this.match.events.length - 1];
     if (last && last.type === 'roundEnd' && last.reason === 'time') {
-      this.announceText.setText('TIME UP');
+      this.setAnnounce('TIME UP');
     } else if (last && last.type === 'roundEnd' && (last.reason === 'draw' || last.reason === 'double-ko')) {
-      this.announceText.setText('DRAW');
+      this.setAnnounce('DRAW');
     }
   }
 
@@ -436,6 +451,11 @@ export class FightScene extends Phaser.Scene {
     for (const r of this.impactRings) drawImpactRing(fx, r);
     // Blue energy trails under airborne fighters' feet.
     for (const f of this.match.fighters) drawJumpTrail(fx, f, time);
+    // Persistent guard arcs (§1-B/§5): a held block reads in a still, not
+    // just the 10-frame block spark. Drawn from the real 'block' state.
+    for (const f of this.match.fighters) {
+      if (f.state === 'block') drawGuardArc(fx, f, time);
+    }
     // Attack-range brackets (hitbox overlay): a faint ground bracket
     // showing an active attack's reach — gold on active frames, faint
     // white during windup/recovery. Full-screen supers (range 999) skip.

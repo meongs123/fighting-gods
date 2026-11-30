@@ -11,6 +11,40 @@ function hash01(n) {
   return s - Math.floor(s);
 }
 
+// ---- guard arc: persistent block marker while a fighter holds block ----
+// Drawn EVERY frame from the fighter's real 'block' state — not from a
+// spark event — so a held block always reads in a still: a shimmering blue
+// shield bubble on the defender's front, with a bright leading edge and
+// rising motes. The 10-frame block spark stays as the impact marker; this
+// is the hold marker. f: match fighter (x, y = feet, facing ±1).
+export function drawGuardArc(fx, f, time) {
+  const cx = f.x + f.facing * 22;
+  const cy = f.y - 58;
+  const rx = 34;
+  const ry = 52;
+  const shimmer = 0.55 + 0.25 * Math.sin(time * 0.02 + f.x * 0.05);
+  // Soft shield fill.
+  fx.fillStyle(0x7fd4ff, 0.10 + 0.06 * shimmer);
+  fx.fillEllipse(cx, cy, rx * 2, ry * 2);
+  // Shield outline + inner echo.
+  fx.lineStyle(3, 0x7fd4ff, 0.75 * shimmer + 0.2);
+  fx.strokeEllipse(cx, cy, rx * 2, ry * 2);
+  fx.lineStyle(1, 0xbfe8ff, 0.6 * shimmer);
+  fx.strokeEllipse(cx, cy, (rx - 7) * 2, (ry - 9) * 2);
+  // Bright leading edge on the defender's front (the side the hit comes from).
+  const ex = cx + f.facing * rx;
+  fx.lineStyle(4, 0xffffff, 0.7 * shimmer + 0.25);
+  fx.lineBetween(ex, cy - ry * 0.72, ex, cy + ry * 0.72);
+  // Rising motes inside the shield.
+  for (let k = 0; k < 3; k += 1) {
+    const ph = (time * 0.0016 + k * 0.33) % 1;
+    const mx = cx + (hash01(f.x + k * 17) - 0.5) * rx * 1.2;
+    const my = cy + ry * 0.6 - ph * ry * 1.2;
+    fx.fillStyle(0xbfe8ff, (1 - ph) * 0.8);
+    fx.fillCircle(mx, my, 2);
+  }
+}
+
 // ---- hit spark: multi-ray star + glow ring + flying debris ----
 // spark: { x, y, t, life, big, color, seed }
 export function drawHitSpark(fx, s) {

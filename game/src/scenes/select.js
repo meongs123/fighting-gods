@@ -31,6 +31,7 @@ export class SelectScene extends Phaser.Scene {
     this.p2 = 1;
     this.p1Locked = false;
     this.p2Locked = false;
+    this.starting = false; // maybeStart's 250ms delayedCall must fire once
     this.mode = this.startMode || '2p';
     this.mapId = 'random';
     this.cells = [];
@@ -70,6 +71,13 @@ export class SelectScene extends Phaser.Scene {
     this.infoText = this.add.text(480, 248, '', {
       fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#ffffff', align: 'center',
     }).setOrigin(0.5, 0);
+
+    // Transient warning line (§4-B): same-pick rejection etc. Set by
+    // showWarn(), auto-clears after ~1.8s.
+    this.warnText = this.add.text(480, 282, '', {
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', fontStyle: '700', color: '#ff7a5a', align: 'center',
+    }).setOrigin(0.5, 0);
+    this.warnSeq = 0;
 
     // Stage picker row: 3 maps + RANDOM, keys 0/3/4/5 or click.
     this.mapTexts = [];
@@ -148,8 +156,33 @@ export class SelectScene extends Phaser.Scene {
     this.refresh();
   }
 
+  showWarn(msg) {
+    const seq = ++this.warnSeq;
+    this.warnText.setText(msg);
+    this.time.delayedCall(1800, () => { if (this.warnSeq === seq) this.warnText.setText(''); });
+  }
+
   maybeStart() {
+    if (this.starting) return;
+    if (this.mode === 'cpu' && this.p1Locked) {
+      // §4-A: solo mode needs P1 locked only. The CPU rival is the
+      // player's own pick if one was locked with ←/→ + K first, else a
+      // random god (never P1's).
+      let p2 = this.p2;
+      if (!this.p2Locked || this.p2 === this.p1) {
+        const pool = FIGHTERS.map((_, i) => i).filter((i) => i !== this.p1);
+        p2 = pool[Math.floor(Math.random() * pool.length)];
+      }
+      this.starting = true;
+      this.time.delayedCall(250, () => {
+        this.scene.start('fight', {
+          p1Id: FIGHTERS[this.p1].id, p2Id: FIGHTERS[p2].id, mode: 'cpu', mapId: this.mapId,
+        });
+      });
+      return;
+    }
     if (this.p1Locked && this.p2Locked && this.p1 !== this.p2) {
+      this.starting = true;
       this.time.delayedCall(250, () => {
         this.scene.start('fight', {
           p1Id: FIGHTERS[this.p1].id, p2Id: FIGHTERS[this.p2].id, mode: this.mode, mapId: this.mapId,
@@ -173,14 +206,26 @@ export class SelectScene extends Phaser.Scene {
       }
       c.label.setColor(isP1 || isP2 ? '#ffd94a' : '#ffffff');
     }
-    if (this.p1Locked && this.p2Locked && this.p1 === this.p2) this.p2Locked = false;
+    // §4-B: same pick is rejected WITH a message, not silently — the
+    // player must know why the lock did not stick.
+    if (this.p1Locked && this.p2Locked && this.p1 === this.p2) {
+      this.p2Locked = false;
+      this.showWarn(`P1 sudah pakai ${f1.name} — pilih yang lain`);
+    }
     const line = (tag, locked, f, chord) =>
       `${tag} ${locked ? '✓' : '›'} ${f.name} — ${f.archetype} · ${f.specials.map((s) => s.name).join(' · ')} · SUPER: ${f.super.name} (${chord} at MAX)`;
-    this.infoText.setText(`${line('P1', this.p1Locked, f1, 'H+G / Space')}\n${line('P2', this.p2Locked, f2, ';+L / Shift / Enter')}`);
+    this.infoText.setText(`${line('P1', this.p1Locked, f1, 'H+G / Space')}\n${line(this.mode === 'cpu' ? 'CPU' : 'P2', this.p2Locked, f2, ';+L / Shift / Enter')}`);
     const ready = this.p1Locked && this.p2Locked && this.p1 !== this.p2;
-    this.modeText.setText(
-      `${this.mode === '2p' ? 'MODE: 2 PLAYERS' : 'MODE: 1P VS CPU'}${ready ? '   ·   FIGHT!' : '   ·   Lock in both gods to fight'}`,
-    );
+    if (this.mode === 'cpu') {
+      // §4-A: solo mode says so outright — P1 alone starts the fight.
+      this.modeText.setText(this.p1Locked
+        ? 'MODE: 1P VS CPU   ·   FIGHT!'
+        : 'MODE: 1P VS CPU   ·   Lock in your god with F — CPU rival is random, or pick one first with ←/→ + K');
+    } else {
+      this.modeText.setText(
+        `MODE: 2 PLAYERS${ready ? '   ·   FIGHT!' : '   ·   Lock in both gods to fight'}`,
+      );
+    }
     // Mode buttons: picked mode gold, the other grey.
     if (this.b2p && this.bcpu) {
       this.b2p.setColor(this.mode === '2p' ? '#ffd94a' : '#b8bdd0');
