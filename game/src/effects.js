@@ -215,7 +215,8 @@ export function spawnComicPop(scene, x, y, text, opts = {}) {
     fontSize: `${size}px`,
     fontStyle: '900',
     color: opts.color || '#ffd94a',
-  }).setOrigin(0.5).setStroke('#1c1430', 8).setDepth(50);
+  }).setOrigin(0.5).setStroke('#1c1430', 12).setDepth(50);
+  pop.setShadow(0, 4, '#000000', 6, true, true);
   pop.setRotation(-0.07);
   pop.setScale(0.4);
   // Keep the whole line on screen: clamp x by the measured half-width —
@@ -237,30 +238,33 @@ export function spawnComicPop(scene, x, y, text, opts = {}) {
 
 // ---- small KO! label above the fallen fighter ----
 // In addition to the big centred K.O.! splash (untouched): a small red KO!
-// that pops above the loser's head while they are down, so the KO reads at
-// the fighter, not just at the screen centre. Same comic look, smaller
-// type, longer hold (~1.4 s) to cover the KO slow-mo + round end.
+// that pops just above the downed body while they are down, so the KO reads
+// at the fighter, not just at the screen centre. Same comic look, smaller
+// type, longer hold (~2 s) to cover the KO slow-mo + round end. Anchored to
+// the body (loser.y - 24), NOT standing-head height: the old anchor floated
+// ~165 px above the flat-lying corpse (Red Team, bfb210e).
 export function spawnKoLabel(scene, x, y, opts = {}) {
   if (!scene || !scene.add || typeof scene.add.text !== 'function') return null;
   const label = scene.add.text(x, y, 'KO!', {
     fontFamily: 'system-ui, sans-serif',
-    fontSize: '22px',
+    fontSize: '28px',
     fontStyle: '900',
     color: '#ff5a4a',
-  }).setOrigin(0.5).setStroke('#1c1430', 6).setDepth(50);
+  }).setOrigin(0.5).setStroke('#1c1430', 8).setDepth(50);
+  label.setShadow(0, 3, '#000000', 6, true, true);
   label.setRotation(-0.06);
   label.setScale(0.4);
   // Same edge clamp as the combo pop (small text, but a wall KO must not clip).
   const halfW = label.width / 2;
   label.setX(Math.max(halfW + 6, Math.min(ARENA.width - halfW - 6, x)));
   if (!scene.tweens) {
-    if (scene.time) scene.time.delayedCall(1400, () => { label.destroy(); if (opts.onDone) opts.onDone(); });
+    if (scene.time) scene.time.delayedCall(2000, () => { label.destroy(); if (opts.onDone) opts.onDone(); });
     return label;
   }
   scene.tweens.add({ targets: label, scaleX: 1.1, scaleY: 1.1, duration: 120, ease: 'Back.easeOut' });
   scene.tweens.add({ targets: label, scaleX: 1, scaleY: 1, duration: 90, delay: 120 });
   scene.tweens.add({
-    targets: label, y: y - 16, alpha: 0, duration: 450, delay: 950,
+    targets: label, y: y - 16, alpha: 0, duration: 500, delay: 1500,
     ease: 'Quad.easeIn', onComplete: () => { label.destroy(); if (opts.onDone) opts.onDone(); },
   });
   return label;

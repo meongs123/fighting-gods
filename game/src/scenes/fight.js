@@ -184,7 +184,7 @@ export class FightScene extends Phaser.Scene {
           // stepMatch filters 'ko' out of match.events, so drainEvents
           // never sees it on this frozen frame — live play spawns it from
           // the event instead (same helper, same look).
-          const koLabel = spawnKoLabel(this, Math.max(50, Math.min(910, loser.x)), loser.y - loser.def.height - 14, {
+          const koLabel = spawnKoLabel(this, Math.max(50, Math.min(910, loser.x)), loser.y - 24, {
             onDone: () => { if (this.koLabel === koLabel) this.koLabel = null; },
           });
           this.koLabel = koLabel;
@@ -268,7 +268,9 @@ export class FightScene extends Phaser.Scene {
           const old = this.comboPops[slot];
           if (old) { this.tweens.killTweensOf(old); old.destroy(); this.comboPops[slot] = null; }
           const px = Math.max(80, Math.min(880, e.x));
-          const py = Math.max(90, Math.min(470, e.y - 30));
+          // Above the victim's head, not at the hit point: a chest-height pop
+          // is occluded by the fighters + hit spark (Red Team, bfb210e).
+          const py = Math.max(60, Math.min(470, victim.y - victim.def.height - 40));
           const pop = spawnComicPop(this, px, py, comboPopText(victim.combo), {
             onDone: () => { if (this.comboPops[slot] === pop) this.comboPops[slot] = null; },
           });
@@ -314,7 +316,7 @@ export class FightScene extends Phaser.Scene {
           // is untouched). One label at a time: a new KO replaces the old.
           if (this.koLabel) { this.tweens.killTweensOf(this.koLabel); this.koLabel.destroy(); this.koLabel = null; }
           const kx = Math.max(50, Math.min(910, loser.x));
-          const koLabel = spawnKoLabel(this, kx, loser.y - loser.def.height - 14, {
+          const koLabel = spawnKoLabel(this, kx, loser.y - 24, {
             onDone: () => { if (this.koLabel === koLabel) this.koLabel = null; },
           });
           this.koLabel = koLabel;
