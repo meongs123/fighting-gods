@@ -133,13 +133,13 @@ export class SelectScene extends Phaser.Scene {
       const arch = this.add.text(cx, 246, '', {
         fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: '700', color: '#b8bdd0', align: 'center',
       }).setOrigin(0.5, 0);
-      const moves = this.add.text(cx, 264, '', {
+      const moves = this.add.text(cx, 260, '', {
         fontFamily: 'system-ui, sans-serif', fontSize: '11px', color: '#ffffff', align: 'center',
-        wordWrap: { width: 250 },
+        wordWrap: { width: 260 },
       }).setOrigin(0.5, 0);
-      const sup = this.add.text(cx, 282, '', {
+      const sup = this.add.text(cx, 284, '', {
         fontFamily: 'system-ui, sans-serif', fontSize: '11px', fontStyle: '700', color: '#ffd94a', align: 'center',
-        wordWrap: { width: 250 },
+        wordWrap: { width: 260 },
       }).setOrigin(0.5, 0);
       return { name, arch, moves, sup };
     };
@@ -163,6 +163,8 @@ export class SelectScene extends Phaser.Scene {
       const label = this.add.text(x + cellW / 2, y + 44, f.name, {
         fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontStyle: '700', color: '#ffffff',
       }).setOrigin(0.5, 0);
+      // Long names (CHAMMO LAM LHA) shrink to fit the 60px cell.
+      if (label.width > cellW - 4) label.setScale((cellW - 4) / label.width);
       const frame = this.add.graphics();
       zone.on('pointerdown', () => this.clickPick(i));
       this.cells.push({ f, i, x, y, cellW, cellH, frame, label });
@@ -337,6 +339,14 @@ export class SelectScene extends Phaser.Scene {
     const f1 = FIGHTERS[this.p1];
     const f2 = FIGHTERS[this.p2];
 
+    // §4-B FIRST: same pick is rejected WITH a message, not silently — the
+    // player must know why the lock did not stick. Reset before drawing so
+    // bust tags / plates / grid never render the rejected lock as held.
+    if (this.p1Locked && this.p2Locked && this.p1 === this.p2) {
+      this.p2Locked = false;
+      this.showWarn(`P1 sudah pakai ${f1.name} — pilih yang lain`);
+    }
+
     // ---- Busts: redraw the hovered god large, team glow + frame.
     const bustColors = [0xffd94a, 0x7fd4ff];
     [f1, f2].forEach((f, i) => {
@@ -369,13 +379,15 @@ export class SelectScene extends Phaser.Scene {
     this.bustTag[1].setText(this.mode === 'cpu' ? (this.p2Locked ? 'CPU ✓' : 'CPU') : (this.p2Locked ? 'P2 ✓' : 'P2'));
 
     // ---- Name plates (symmetric): name / archetype / specials / super.
+    // Plate chords are short (H+G / ;+L) — the full chords live in the
+    // footer line below, so the plate stays on one line.
     const plateText = (f, locked, chord) => ({
       name: `${f.name}${locked ? ' ✓' : ''}`,
       arch: f.archetype,
       moves: f.specials.map((s) => s.name).join(' · '),
-      sup: `SUPER: ${f.super.name} (${chord} at MAX)`,
+      sup: `SUPER: ${f.super.name} (${chord})`,
     });
-    [plateText(f1, this.p1Locked, 'H+G / Space'), plateText(f2, this.p2Locked, ';+L / Shift / Enter')].forEach((t, i) => {
+    [plateText(f1, this.p1Locked, 'H+G'), plateText(f2, this.p2Locked, ';+L')].forEach((t, i) => {
       const p = this.plates[i];
       p.name.setText(t.name);
       p.name.setColor(i === 0 ? '#ffd94a' : '#7fd4ff');
@@ -398,12 +410,6 @@ export class SelectScene extends Phaser.Scene {
         if (this.p2Locked && isP2) { c.frame.fillStyle(0x7fd4ff, 0.25); chamferFill(c.frame, c.x + 4, c.y + 4, c.cellW - 8, c.cellH - 8, 6); }
       }
       c.label.setColor(isP1 || isP2 ? '#ffd94a' : '#ffffff');
-    }
-    // §4-B: same pick is rejected WITH a message, not silently — the
-    // player must know why the lock did not stick.
-    if (this.p1Locked && this.p2Locked && this.p1 === this.p2) {
-      this.p2Locked = false;
-      this.showWarn(`P1 sudah pakai ${f1.name} — pilih yang lain`);
     }
     const ready = this.p1Locked && this.p2Locked && this.p1 !== this.p2;
     if (this.mode === 'cpu') {
